@@ -1,0 +1,18 @@
+{
+  "name": "krikbuzz-live",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build:types": "npm --workspace=@krikbuzz/types run build",
+    "dev:web": "npm --workspace=@krikbuzz/web run dev",
+    "dev:api": "npm --workspace=@krikbuzz/api run dev",
+    "build:web": "npm --workspace=@krikbuzz/types run build && npm --workspace=@krikbuzz/web run build",
+    "build:api": "npm --workspace=@krikbuzz/types run build && npm --workspace=@krikbuzz/api run build",
+    "typecheck:web": "npm --workspace=@krikbuzz/web run typecheck",
+    "typecheck:api": "npm --workspace=@krikbuzz/api run typecheck"
+  }
+}

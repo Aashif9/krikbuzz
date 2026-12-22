@@ -1,0 +1,268 @@
+import type { IncomingMessage, Server as HttpServer } from 'node:http';
+import { WebSocket, WebSocketServer } from 'ws';
+import type { WsBallEvent, WsMatchEvent } from '@krikbuzz/types';
+import { getBallsSince, getMatchById } from './cricketScoring.service';
+import type { BallEventPublisher } from './eventPublisher.service';
+
+const HEARTBEAT_INTERVAL_MS = 30000;
+const WS_CLOSE_POLICY_VIOLATION = 1008;
+
+interface ClientConnection {
+  ws: WebSocket;
+  matchId: string;
+  isReplaying: boolean;
+  buffer: WsBallEvent[];
+  lastDeliveredSeq: number;
+  isAlive: boolean;
+}
+
+export interface MatchWebSocketHubOptions {
+  heartbeatIntervalMs?: number;
+}
+
+export class MatchWebSocketHub {
+  private readonly wss: WebSocketServer;
+  private readonly publisher: BallEventPublisher;
+  private readonly connectionsByMatch = new Map<string, Set<ClientConnection>>();
+  private readonly heartbeatTimer: NodeJS.Timeout;
+  private unsubscribePromise: Promise<() => Promise<void>> | null = null;
+
+  constructor(
+    server: HttpServer,
+    publisher: BallEventPublisher,
+    options: MatchWebSocketHubOptions = {},
+  ) {
+    this.publisher = publisher;
+    this.wss = new WebSocketServer({ noServer: true });
+
+    server.on('upgrade', (req, socket, head) => {
+      const url = this.parseUpgradeUrl(req);
+      if (!url || url.pathname !== '/ws') {
+        socket.destroy();
+        return;
+      }
+
+      this.wss.handleUpgrade(req, socket, head, (ws) => {
+        void this.handleConnection(ws, url);
+      });
+    });
+
+    this.unsubscribePromise = this.publisher.subscribe((matchId, event) => {
+      this.broadcastLiveEvent(matchId, event);
+    });
+
+    const intervalMs = options.heartbeatIntervalMs ?? HEARTBEAT_INTERVAL_MS;
+    this.heartbeatTimer = setInterval(() => {
+      this.runHeartbeat();
+    }, intervalMs);
+  }
+
+  getConnectionCount(matchId: string): number {
+    return this.connectionsByMatch.get(matchId)?.size ?? 0;
+  }
+
+  async close(): Promise<void> {
+    clearInterval(this.heartbeatTimer);
+
+    if (this.unsubscribePromise) {
+      const unsubscribe = await this.unsubscribePromise.catch(() => null);
+      if (unsubscribe) {
+        await unsubscribe();
+      }
+      this.unsubscribePromise = null;
+    }
+
+    for (const clients of this.connectionsByMatch.values()) {
+      for (const client of clients) {
+        client.ws.terminate();
+      }
+    }
+    this.connectionsByMatch.clear();
+
+    await new Promise<void>((resolve) => {
+      this.wss.close(() => resolve());
+    });
+  }
+
+  private parseUpgradeUrl(req: IncomingMessage): URL | null {
+    if (!req.url) {
+      return null;
+    }
+    try {
+      return new URL(req.url, 'http://localhost');
+    } catch {
+      return null;
+    }
+  }
+
+  private async handleConnection(ws: WebSocket, url: URL): Promise<void> {
+    const matchId = url.searchParams.get('matchId')?.trim() ?? '';
+    const rawSince = url.searchParams.get('since') ?? '0';
+    const since = Number(rawSince);
+
+    if (
+      !matchId ||
+      !Number.isInteger(since) ||
+      since < 0
+    ) {
+      ws.close(WS_CLOSE_POLICY_VIOLATION, 'Invalid matchId or since parameter');
+      return;
+    }
+
+    const client: ClientConnection = {
+      ws,
+      matchId,
+      isReplaying: true,
+      buffer: [],
+      lastDeliveredSeq: since,
+      isAlive: true,
+    };
+
+    // Register before querying the database so live events during replay are buffered, not lost.
+    this.addClient(client);
+
+    ws.on('pong', () => {
+      client.isAlive = true;
+    });
+
+    ws.on('message', (data) => {
+      try {
+        JSON.parse(data.toString());
+        // Clients cannot bypass HTTP rate-limiting and moderation by sending raw WebSocket messages.
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'error',
+              error: 'Direct WebSocket messages are not permitted',
+            }),
+          );
+        }
+      } catch {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'error', error: 'Malformed JSON message' }));
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      this.removeClient(client);
+    });
+
+    ws.on('error', () => {
+      this.removeClient(client);
+    });
+
+    try {
+      const [match, missedBalls] = await Promise.all([
+        getMatchById(matchId),
+        getBallsSince(matchId, since),
+      ]);
+
+      if (ws.readyState !== WebSocket.OPEN) {
+        this.removeClient(client);
+        return;
+      }
+
+      for (const ball of missedBalls) {
+        if (ball.seq > client.lastDeliveredSeq) {
+          this.sendEvent(ws, {
+            type: 'ball',
+            seq: ball.seq,
+            matchId,
+            ball,
+            match,
+          });
+          client.lastDeliveredSeq = ball.seq;
+        }
+      }
+
+      // Flush buffered live events in ascending sequence order, skipping any already replayed.
+      const buffered = client.buffer.sort((a, b) => a.seq - b.seq);
+      client.buffer = [];
+
+      for (const event of buffered) {
+        if (event.seq > client.lastDeliveredSeq && ws.readyState === WebSocket.OPEN) {
+          this.sendEvent(ws, event);
+          client.lastDeliveredSeq = event.seq;
+        }
+      }
+
+      client.isReplaying = false;
+    } catch {
+      this.removeClient(client);
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close(WS_CLOSE_POLICY_VIOLATION, 'Match not found');
+      }
+    }
+  }
+
+  private broadcastLiveEvent(matchId: string, event: WsMatchEvent): void {
+    const clients = this.connectionsByMatch.get(matchId);
+    if (!clients) {
+      return;
+    }
+
+    for (const client of clients) {
+      if (client.ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+
+      if (event.type === 'chat' || event.type === 'commentary') {
+        this.sendEvent(client.ws, event);
+        continue;
+      }
+
+      if (client.isReplaying) {
+        client.buffer.push(event);
+        continue;
+      }
+
+      if (event.seq > client.lastDeliveredSeq) {
+        this.sendEvent(client.ws, event);
+        client.lastDeliveredSeq = event.seq;
+      }
+    }
+  }
+
+  private sendEvent(ws: WebSocket, event: WsMatchEvent): void {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(event));
+    }
+  }
+
+  private addClient(client: ClientConnection): void {
+    let clients = this.connectionsByMatch.get(client.matchId);
+    if (!clients) {
+      clients = new Set();
+      this.connectionsByMatch.set(client.matchId, clients);
+    }
+    clients.add(client);
+  }
+
+  private removeClient(client: ClientConnection): void {
+    const clients = this.connectionsByMatch.get(client.matchId);
+    if (!clients) {
+      return;
+    }
+    clients.delete(client);
+    if (clients.size === 0) {
+      this.connectionsByMatch.delete(client.matchId);
+    }
+  }
+
+  private runHeartbeat(): void {
+    for (const clients of this.connectionsByMatch.values()) {
+      for (const client of clients) {
+        if (!client.isAlive) {
+          client.ws.terminate();
+          this.removeClient(client);
+          continue;
+        }
+        client.isAlive = false;
+        if (client.ws.readyState === WebSocket.OPEN) {
+          client.ws.ping();
+        }
+      }
+    }
+  }
+}

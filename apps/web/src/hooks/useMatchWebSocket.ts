@@ -1,0 +1,194 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import type {
+  WsBallEvent,
+  WsChatEvent,
+  WsCommentaryEvent,
+  WsMatchEvent,
+} from '@krikbuzz/types';
+import { publicEnv } from '@/lib/env';
+
+export type WebSocketStatus =
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'disconnected';
+
+export interface UseMatchWebSocketOptions {
+  matchId: string;
+  initialSeq?: number;
+  enabled?: boolean;
+  onBall?: (event: WsBallEvent) => void;
+  onChat?: (event: WsChatEvent) => void;
+  onCommentary?: (event: WsCommentaryEvent) => void;
+  onSequenceGap?: (expectedSeq: number, receivedSeq: number) => void;
+}
+
+export interface UseMatchWebSocketResult {
+  status: WebSocketStatus;
+  lastSeq: number;
+  hasSequenceGap: boolean;
+}
+
+const INITIAL_RECONNECT_DELAY_MS = 1000;
+const MAX_RECONNECT_DELAY_MS = 10000;
+
+export function useMatchWebSocket({
+  matchId,
+  initialSeq = 0,
+  enabled = true,
+  onBall,
+  onChat,
+  onCommentary,
+  onSequenceGap,
+}: UseMatchWebSocketOptions): UseMatchWebSocketResult {
+  const [status, setStatus] = useState<WebSocketStatus>(
+    enabled ? 'connecting' : 'disconnected',
+  );
+  const [lastSeq, setLastSeq] = useState<number>(initialSeq);
+  const [hasSequenceGap, setHasSequenceGap] = useState<boolean>(false);
+
+  const lastSeqRef = useRef<number>(initialSeq);
+  const onBallRef = useRef(onBall);
+  const onChatRef = useRef(onChat);
+  const onCommentaryRef = useRef(onCommentary);
+  const onSequenceGapRef = useRef(onSequenceGap);
+
+  useEffect(() => {
+    if (initialSeq > lastSeqRef.current) {
+      lastSeqRef.current = initialSeq;
+      setLastSeq(initialSeq);
+    }
+  }, [initialSeq]);
+
+  useEffect(() => {
+    onBallRef.current = onBall;
+  }, [onBall]);
+
+  useEffect(() => {
+    onChatRef.current = onChat;
+  }, [onChat]);
+
+  useEffect(() => {
+    onCommentaryRef.current = onCommentary;
+  }, [onCommentary]);
+
+  useEffect(() => {
+    onSequenceGapRef.current = onSequenceGap;
+  }, [onSequenceGap]);
+
+  useEffect(() => {
+    if (!enabled || !matchId) {
+      setStatus('disconnected');
+      return;
+    }
+
+    let isUnmounted = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
+
+    const connect = (isReconnect: boolean) => {
+      if (isUnmounted) {
+        return;
+      }
+
+      setStatus(isReconnect ? 'reconnecting' : 'connecting');
+      const url = `${publicEnv.wsUrl}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
+      ws = new WebSocket(url);
+
+      ws.onopen = () => {
+        if (isUnmounted) {
+          return;
+        }
+        reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
+        setStatus('connected');
+      };
+
+      ws.onmessage = (message) => {
+        if (isUnmounted) {
+          return;
+        }
+
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(String(message.data));
+        } catch {
+          return;
+        }
+
+        if (typeof parsed !== 'object' || parsed === null) {
+          return;
+        }
+
+        const event = parsed as WsMatchEvent;
+
+        if (event.type === 'chat') {
+          onChatRef.current?.(event);
+          return;
+        }
+
+        if (event.type === 'commentary') {
+          onCommentaryRef.current?.(event);
+          return;
+        }
+
+        if (event.type !== 'ball' || typeof event.seq !== 'number') {
+          return;
+        }
+
+        if (event.seq <= lastSeqRef.current) {
+          return;
+        }
+
+        if (lastSeqRef.current > 0 && event.seq > lastSeqRef.current + 1) {
+          setHasSequenceGap(true);
+          onSequenceGapRef.current?.(lastSeqRef.current + 1, event.seq);
+        } else {
+          setHasSequenceGap(false);
+        }
+
+        lastSeqRef.current = event.seq;
+        setLastSeq(event.seq);
+        onBallRef.current?.(event);
+      };
+
+      ws.onclose = () => {
+        if (isUnmounted) {
+          return;
+        }
+        setStatus('reconnecting');
+        const delay = reconnectDelay;
+        reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY_MS);
+        reconnectTimer = setTimeout(() => {
+          connect(true);
+        }, delay);
+      };
+
+      ws.onerror = () => {
+        ws?.close();
+      };
+    };
+
+    connect(false);
+
+    return () => {
+      isUnmounted = true;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+      }
+      if (ws) {
+        ws.onclose = null;
+        ws.close();
+      }
+      setStatus('disconnected');
+    };
+  }, [matchId, enabled]);
+
+  return {
+    status,
+    lastSeq,
+    hasSequenceGap,
+  };
+}

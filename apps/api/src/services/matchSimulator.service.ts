@@ -1,0 +1,338 @@
+import { randomUUID } from 'node:crypto';
+import { Client } from 'pg';
+import Redis from 'ioredis';
+import { ExtraType, MatchStatus, Prisma } from '@prisma/client';
+import { env } from '../config/env';
+import { prisma } from '../config/prisma';
+import {
+  recordDelivery,
+  type DeliveryOutcome,
+  type RecordedDeliveryResult,
+} from './cricketScoring.service';
+import type { BallEventPublisher } from './eventPublisher.service';
+import type { CommentaryService } from './commentary.service';
+
+export const DEMO_MATCH_ID = 'demo';
+const DEFAULT_INTERVAL_MS = 2500;
+const REDIS_LEASE_TTL_MS = 10000;
+const REDIS_LEASE_RENEW_MS = 4000;
+
+interface WeightedOutcome {
+  weight: number;
+  outcome: DeliveryOutcome;
+}
+
+const DELIVERY_TABLE: readonly WeightedOutcome[] = [
+  { weight: 32, outcome: { runs: 0, extras: 0, extraType: null, wicket: false } },
+  { weight: 28, outcome: { runs: 1, extras: 0, extraType: null, wicket: false } },
+  { weight: 12, outcome: { runs: 2, extras: 0, extraType: null, wicket: false } },
+  { weight: 3, outcome: { runs: 3, extras: 0, extraType: null, wicket: false } },
+  { weight: 10, outcome: { runs: 4, extras: 0, extraType: null, wicket: false } },
+  { weight: 5, outcome: { runs: 6, extras: 0, extraType: null, wicket: false } },
+  { weight: 4, outcome: { runs: 0, extras: 1, extraType: ExtraType.WIDE, wicket: false } },
+  { weight: 2, outcome: { runs: 0, extras: 1, extraType: ExtraType.NO_BALL, wicket: false } },
+  { weight: 4, outcome: { runs: 0, extras: 0, extraType: null, wicket: true } },
+];
+
+const TOTAL_WEIGHT = DELIVERY_TABLE.reduce((sum, entry) => sum + entry.weight, 0);
+
+function pickDeliveryOutcome(): DeliveryOutcome {
+  let roll = Math.random() * TOTAL_WEIGHT;
+  for (const entry of DELIVERY_TABLE) {
+    roll -= entry.weight;
+    if (roll <= 0) {
+      return entry.outcome;
+    }
+  }
+  return DELIVERY_TABLE[0]!.outcome;
+}
+
+function hashMatchIdToLockKey(matchId: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < matchId.length; i += 1) {
+    hash ^= matchId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash | 0;
+}
+
+export async function ensureDemoMatch(): Promise<void> {
+  const existing = await prisma.match.findUnique({
+    where: { id: DEMO_MATCH_ID },
+  });
+
+  if (existing) {
+    return;
+  }
+
+  try {
+    await prisma.match.create({
+      data: {
+        id: DEMO_MATCH_ID,
+        team1: 'India',
+        team2: 'Australia',
+        status: MatchStatus.LIVE,
+        currentInnings: 1,
+        innings: {
+          create: {
+            inningsNumber: 1,
+          },
+        },
+      },
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      return;
+    }
+    throw error;
+  }
+}
+
+interface SimulatorLease {
+  acquire(): Promise<boolean>;
+  release(): Promise<void>;
+}
+
+class PostgresAdvisoryLockLease implements SimulatorLease {
+  private readonly matchId: string;
+  private client: Client | null = null;
+
+  constructor(matchId: string) {
+    this.matchId = matchId;
+  }
+
+  async acquire(): Promise<boolean> {
+    // Session-level advisory lock stays held for the simulator's lifetime and releases if the process exits.
+    const client = new Client({ connectionString: env.databaseUrl });
+    await client.connect();
+
+    const lockKey = hashMatchIdToLockKey(this.matchId);
+    const result = await client.query<{ acquired: boolean }>(
+      'SELECT pg_try_advisory_lock($1) AS acquired',
+      [lockKey],
+    );
+
+    const acquired = result.rows[0]?.acquired ?? false;
+    if (!acquired) {
+      await client.end();
+      return false;
+    }
+
+    this.client = client;
+    return true;
+  }
+
+  async release(): Promise<void> {
+    if (this.client) {
+      const client = this.client;
+      this.client = null;
+      await client.end().catch((error) => {
+        console.error('MatchSimulator: error closing advisory lock client:', error);
+      });
+    }
+  }
+}
+
+class RedisSimulatorLease implements SimulatorLease {
+  private readonly key: string;
+  private readonly token = randomUUID();
+  private readonly redis: Redis;
+  private renewTimer: NodeJS.Timeout | null = null;
+
+  constructor(matchId: string, redisUrl: string) {
+    this.key = `krikbuzz:sim:lease:${matchId}`;
+    this.redis = new Redis(redisUrl);
+  }
+
+  async acquire(): Promise<boolean> {
+    const result = await this.redis.set(
+      this.key,
+      this.token,
+      'PX',
+      REDIS_LEASE_TTL_MS,
+      'NX',
+    );
+    if (result !== 'OK') {
+      await this.redis.quit();
+      return false;
+    }
+
+    this.renewTimer = setInterval(() => {
+      void this.renew();
+    }, REDIS_LEASE_RENEW_MS);
+
+    return true;
+  }
+
+  async release(): Promise<void> {
+    if (this.renewTimer) {
+      clearInterval(this.renewTimer);
+      this.renewTimer = null;
+    }
+
+    const releaseScript = `
+      if redis.call("get", KEYS[1]) == ARGV[1] then
+        return redis.call("del", KEYS[1])
+      else
+        return 0
+      end
+    `;
+    await this.redis.eval(releaseScript, 1, this.key, this.token).catch(() => undefined);
+    await this.redis.quit().catch(() => undefined);
+  }
+
+  private async renew(): Promise<void> {
+    const renewScript = `
+      if redis.call("get", KEYS[1]) == ARGV[1] then
+        return redis.call("pexpire", KEYS[1], ARGV[2])
+      else
+        return 0
+      end
+    `;
+    await this.redis
+      .eval(renewScript, 1, this.key, this.token, String(REDIS_LEASE_TTL_MS))
+      .catch((error) => {
+        console.error('RedisSimulatorLease: failed to renew lease:', error);
+      });
+  }
+}
+
+export interface MatchSimulatorOptions {
+  matchId?: string;
+  intervalMs?: number;
+  maxOvers?: number;
+  outcomeGenerator?: () => DeliveryOutcome;
+  publisher?: BallEventPublisher;
+  redisUrl?: string;
+  commentaryService?: CommentaryService;
+}
+
+export class MatchSimulator {
+  private readonly matchId: string;
+  private readonly intervalMs: number;
+  private readonly maxOvers?: number;
+  private readonly outcomeGenerator: () => DeliveryOutcome;
+  private readonly publisher?: BallEventPublisher;
+  private readonly lease: SimulatorLease;
+  private readonly commentaryService?: CommentaryService;
+
+  private timer: NodeJS.Timeout | null = null;
+  private inFlightTick: Promise<RecordedDeliveryResult | null> | null = null;
+  private running = false;
+
+  constructor(options: MatchSimulatorOptions = {}) {
+    this.matchId = options.matchId ?? DEMO_MATCH_ID;
+    this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
+    this.maxOvers = options.maxOvers;
+    this.outcomeGenerator = options.outcomeGenerator ?? pickDeliveryOutcome;
+    this.publisher = options.publisher;
+    this.commentaryService = options.commentaryService;
+    this.lease = options.redisUrl
+      ? new RedisSimulatorLease(this.matchId, options.redisUrl)
+      : new PostgresAdvisoryLockLease(this.matchId);
+  }
+
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  getMatchId(): string {
+    return this.matchId;
+  }
+
+  async start(): Promise<boolean> {
+    if (this.running) {
+      return true;
+    }
+
+    const acquired = await this.lease.acquire();
+    if (!acquired) {
+      console.log(
+        `MatchSimulator: another instance holds the lock for match "${this.matchId}".`,
+      );
+      return false;
+    }
+
+    if (this.matchId === DEMO_MATCH_ID) {
+      await ensureDemoMatch();
+    }
+
+    this.running = true;
+    this.timer = setInterval(() => {
+      void this.runTickSafely();
+    }, this.intervalMs);
+
+    return true;
+  }
+
+  async tick(): Promise<RecordedDeliveryResult | null> {
+    const outcome = this.outcomeGenerator();
+    const result = await recordDelivery(this.matchId, outcome, {
+      maxOvers: this.maxOvers,
+    });
+
+    if (result === null) {
+      if (this.timer) {
+        clearInterval(this.timer);
+        this.timer = null;
+      }
+      return null;
+    }
+
+    // Publish only after the database transaction in recordDelivery has committed.
+    if (this.publisher) {
+      await this.publisher.publish(this.matchId, {
+        type: 'ball',
+        seq: result.ball.seq,
+        matchId: this.matchId,
+        ball: result.ball,
+        match: result.match,
+      });
+    }
+
+    // Generate commentary asynchronously so AI latency or failures never block ball delivery.
+    if (this.commentaryService) {
+      void this.commentaryService
+        .generateAndPublishForBall(this.matchId, result.ball)
+        .catch((error) => {
+          console.error('Commentary generation failed:', error);
+        });
+    }
+
+    return result;
+  }
+
+  async stop(): Promise<void> {
+    this.running = false;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+
+    if (this.inFlightTick) {
+      await this.inFlightTick;
+    }
+
+    await this.lease.release();
+  }
+
+  private async runTickSafely(): Promise<void> {
+    if (!this.running || this.inFlightTick) {
+      return;
+    }
+
+    this.inFlightTick = this.tick().catch((error) => {
+      console.error(`MatchSimulator tick error for match "${this.matchId}":`, error);
+      return null;
+    });
+
+    try {
+      await this.inFlightTick;
+    } finally {
+      this.inFlightTick = null;
+    }
+  }
+}

@@ -1,0 +1,135 @@
+'use client';
+
+import { useState, type FormEvent } from 'react';
+import Link from 'next/link';
+import type { ChatMessageDto } from '@krikbuzz/types';
+import { useAuth } from '@/hooks/useAuth';
+import { ApiError } from '@/services/apiClient';
+import { sendChatMessage } from '@/services/matches';
+
+interface FanChatPanelProps {
+  matchId: string;
+  messages: ChatMessageDto[];
+  onMessageSent: (message: ChatMessageDto) => void;
+}
+
+export function FanChatPanel({
+  matchId,
+  messages,
+  onMessageSent,
+}: FanChatPanelProps) {
+  const { user } = useAuth();
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = text.trim();
+    if (!trimmed || sending) {
+      return;
+    }
+
+    setSending(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await sendChatMessage(matchId, trimmed);
+      onMessageSent(res.message);
+      setText('');
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 422) {
+          setErrorMsg('Message blocked by content moderation. Please keep chat respectful.');
+        } else {
+          setErrorMsg(err.message);
+        }
+      } else {
+        setErrorMsg('Failed to send message.');
+      }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <section
+      aria-label="Live fan chat"
+      className="flex flex-col rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm dark:border-outline dark:bg-surface-card sm:p-6"
+    >
+      <div className="border-b border-light-outline pb-4 dark:border-outline">
+        <h2 className="font-display text-lg font-bold text-light-on-surface dark:text-on-surface">
+          Fan Chat
+        </h2>
+        <p className="mt-0.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
+          AI-moderated • Max 5 messages per 10 seconds
+        </p>
+      </div>
+
+      <div className="mt-4 max-h-80 min-h-[200px] divide-y divide-light-outline overflow-y-auto rounded border border-light-outline bg-light-surface px-4 dark:divide-outline dark:border-outline dark:bg-surface">
+        {messages.length === 0 ? (
+          <p className="py-10 text-center text-xs text-light-on-surface-muted dark:text-on-surface-muted">
+            No messages yet. Start the discussion!
+          </p>
+        ) : (
+          messages.map((msg) => (
+            <div key={msg.id} className="py-3">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xs font-bold text-light-primary dark:text-primary">
+                  {msg.userName}
+                </span>
+                <span className="font-mono text-[10px] text-light-on-surface-muted dark:text-on-surface-muted">
+                  {new Date(msg.createdAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </div>
+              <p className="mt-1 text-sm text-light-on-surface dark:text-on-surface">
+                {msg.text}
+              </p>
+            </div>
+          ))
+        )}
+      </div>
+
+      {!user ? (
+        <div className="mt-4 rounded border border-light-outline bg-light-surface-elevated p-3.5 text-xs text-light-on-surface-muted dark:border-outline dark:bg-surface-elevated dark:text-on-surface-muted">
+          <Link href="/login" className="font-semibold text-light-primary hover:underline dark:text-primary">
+            Log in
+          </Link>{' '}
+          to join the live fan chat.
+        </div>
+      ) : (
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 flex gap-2">
+          <label htmlFor="chat-input" className="sr-only">
+            Chat message
+          </label>
+          <input
+            id="chat-input"
+            type="text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            maxLength={280}
+            placeholder="Share your thoughts on the match..."
+            disabled={sending}
+            className="flex-1 rounded border border-light-outline bg-light-surface px-3.5 py-2.5 text-sm text-light-on-surface placeholder:text-light-on-surface-muted focus:border-light-primary focus:outline-none dark:border-outline dark:bg-surface dark:text-on-surface dark:placeholder:text-on-surface-muted dark:focus:border-primary"
+          />
+          <button
+            type="submit"
+            disabled={sending || text.trim().length === 0}
+            className="rounded bg-light-primary px-4 py-2.5 text-sm font-bold text-light-on-primary transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-primary dark:text-on-primary"
+          >
+            {sending ? 'Sending...' : 'Send'}
+          </button>
+        </form>
+      )}
+
+      {errorMsg && (
+        <p role="alert" className="mt-3 rounded bg-light-error-container px-3 py-2 text-xs font-semibold text-light-on-error-container dark:bg-error-container dark:text-on-error-container">
+          {errorMsg}
+        </p>
+      )}
+    </section>
+  );
+}

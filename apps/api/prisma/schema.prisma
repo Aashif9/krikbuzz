@@ -1,0 +1,140 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  FAN
+  ADMIN
+}
+
+enum MatchStatus {
+  UPCOMING
+  LIVE
+  COMPLETED
+}
+
+enum ExtraType {
+  WIDE
+  NO_BALL
+}
+
+model User {
+  id           String       @id @default(uuid())
+  name         String
+  email        String       @unique
+  passwordHash String       @map("password_hash")
+  role         Role         @default(FAN)
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+
+  @@map("users")
+}
+
+model Match {
+  id             String       @id @default(uuid())
+  team1          String
+  team2          String
+  status         MatchStatus  @default(LIVE)
+  currentInnings Int          @default(1) @map("current_innings")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+  innings        Innings[]
+  balls          Ball[]
+  predictions    Prediction[]
+  chatMessages   ChatMessage[]
+  commentaries   BallCommentary[]
+
+  @@map("matches")
+}
+
+model Innings {
+  id            String @id @default(uuid())
+  matchId       String @map("match_id")
+  inningsNumber Int    @map("innings_number")
+  runs          Int    @default(0)
+  wickets       Int    @default(0)
+  legalBalls    Int    @default(0) @map("legal_balls")
+  match         Match  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, inningsNumber])
+  @@map("innings")
+}
+
+model Ball {
+  id        String     @id @default(uuid())
+  matchId   String     @map("match_id")
+  innings   Int
+  seq       Int
+  over      Int
+  ball      Int
+  runs      Int        @default(0)
+  extras    Int        @default(0)
+  extraType ExtraType? @map("extra_type")
+  wicket    Boolean    @default(false)
+  createdAt DateTime   @default(now()) @map("created_at")
+  match     Match      @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq])
+  @@index([matchId, seq])
+  @@map("balls")
+}
+
+model Prediction {
+  id          String           @id @default(uuid())
+  userId      String           @map("user_id")
+  matchId     String           @map("match_id")
+  innings     Int
+  over        Int
+  bucket      String
+  submittedAt DateTime         @default(now()) @map("submitted_at")
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match       Match            @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  score       PredictionScore?
+
+  @@unique([userId, matchId, innings, over])
+  @@index([matchId, innings, over])
+  @@map("predictions")
+}
+
+model PredictionScore {
+  id           String     @id @default(uuid())
+  predictionId String     @unique @map("prediction_id")
+  points       Int
+  scoredAt     DateTime   @default(now()) @map("scored_at")
+  prediction   Prediction @relation(fields: [predictionId], references: [id], onDelete: Cascade)
+
+  @@map("prediction_scores")
+}
+
+model ChatMessage {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  matchId   String   @map("match_id")
+  text      String
+  createdAt DateTime @default(now()) @map("created_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, createdAt])
+  @@map("chat_messages")
+}
+
+model BallCommentary {
+  id        String   @id @default(uuid())
+  matchId   String   @map("match_id")
+  seq       Int
+  text      String
+  source    String
+  createdAt DateTime @default(now()) @map("created_at")
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq])
+  @@map("ball_commentaries")
+}
