@@ -1,6 +1,19 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { authenticate } from '../middleware/authenticate';
 import { authorize } from '../middleware/authorize';
+import {
+  createAdminMatchSchema,
+  listAdminMatchesQuerySchema,
+  updateAdminMatchSchema,
+} from '../modules/admin/adminMatch.validation';
+import {
+  completeAdminMatch,
+  createAdminMatch,
+  getAdminMatch,
+  listAdminMatches,
+  startAdminMatch,
+  updateAdminMatch,
+} from '../services/adminMatch.service';
 import type { MatchSimulator } from '../services/matchSimulator.service';
 import { AppError } from '../utils/errors';
 
@@ -54,6 +67,97 @@ export function createAdminRouter(simulator?: MatchSimulator): Router {
           matchId: simulator.getMatchId(),
           running: simulator.isRunning(),
         });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/matches',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const input = createAdminMatchSchema.parse(req.body);
+        const match = await createAdminMatch(input);
+        res.status(201).json({ match });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/matches',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const { page, limit } = listAdminMatchesQuerySchema.parse(req.query);
+        const result = await listAdminMatches(page, limit);
+        res.status(200).json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/matches/:id',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const match = await getAdminMatch(matchId);
+        res.status(200).json({ match });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.patch(
+    '/matches/:id',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const input = updateAdminMatchSchema.parse(req.body);
+        const match = await updateAdminMatch(matchId, input);
+        res.status(200).json({ match });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/matches/:id/start',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const match = await startAdminMatch(matchId);
+        res.status(200).json({ match });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/matches/:id/complete',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const match = await completeAdminMatch(matchId, simulator);
+        res.status(200).json({ match });
       } catch (error) {
         next(error);
       }

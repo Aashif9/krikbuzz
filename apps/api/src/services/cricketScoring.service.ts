@@ -80,13 +80,21 @@ function toBallDto(ball: Ball): BallDto {
   };
 }
 
-function toMatchDto(match: Match, inningsList: Innings[]): MatchDto {
+export function toMatchDto(match: Match, inningsList: Innings[]): MatchDto {
   return {
     id: match.id,
     team1: match.team1,
     team2: match.team2,
+    format: match.format,
+    venue: match.venue,
+    scheduledAt: match.scheduledAt ? match.scheduledAt.toISOString() : null,
+    tournamentName: match.tournamentName,
+    oversLimit: match.oversLimit,
     status: match.status,
     currentInnings: match.currentInnings,
+    tossWinner: match.tossWinner,
+    tossDecision: match.tossDecision,
+    isSimulated: match.isSimulated,
     createdAt: match.createdAt.toISOString(),
     updatedAt: match.updatedAt.toISOString(),
     innings: inningsList
@@ -101,8 +109,6 @@ export async function recordDelivery(
   outcome: DeliveryOutcome,
   options: RecordDeliveryOptions = {},
 ): Promise<RecordedDeliveryResult | null> {
-  const maxOvers = options.maxOvers ?? DEFAULT_MAX_OVERS;
-
   return prisma.$transaction(async (tx) => {
     // Lock the match row so concurrent writers serialize sequence numbers and innings totals.
     const lockedMatches = await tx.$queryRaw<Array<{ id: string }>>`
@@ -120,6 +126,8 @@ export async function recordDelivery(
     if (!match || match.status !== MatchStatus.LIVE) {
       return null;
     }
+
+    const maxOvers = options.maxOvers ?? match.oversLimit ?? DEFAULT_MAX_OVERS;
 
     let currentInnings = await tx.innings.findUnique({
       where: {

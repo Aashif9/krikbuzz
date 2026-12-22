@@ -26,6 +26,7 @@ function toAuthUser(user: User): AuthUser {
 
 function signToken(user: User): string {
   const options: SignOptions = {
+    algorithm: 'HS256',
     expiresIn: env.jwtExpiresIn as SignOptions['expiresIn'],
   };
 

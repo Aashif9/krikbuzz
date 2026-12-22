@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import Redis from 'ioredis';
-import { ExtraType, MatchStatus, Prisma } from '@prisma/client';
+import { ExtraType, MatchFormat, MatchStatus, Prisma } from '@prisma/client';
 import { env } from '../config/env';
 import { prisma } from '../config/prisma';
 import {
@@ -71,8 +71,12 @@ export async function ensureDemoMatch(): Promise<void> {
         id: DEMO_MATCH_ID,
         team1: 'India',
         team2: 'Australia',
+        format: MatchFormat.T20,
+        venue: 'Wankhede Stadium, Mumbai',
+        oversLimit: 20,
         status: MatchStatus.LIVE,
         currentInnings: 1,
+        isSimulated: true,
         innings: {
           create: {
             inningsNumber: 1,
@@ -258,6 +262,16 @@ export class MatchSimulator {
 
     if (this.matchId === DEMO_MATCH_ID) {
       await ensureDemoMatch();
+    }
+
+    const targetMatch = await prisma.match.findUnique({
+      where: { id: this.matchId },
+      select: { id: true, status: true },
+    });
+
+    if (!targetMatch || targetMatch.status !== MatchStatus.LIVE) {
+      await this.lease.release();
+      return false;
     }
 
     this.running = true;

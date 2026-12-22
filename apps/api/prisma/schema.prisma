@@ -23,6 +23,17 @@ enum ExtraType {
   NO_BALL
 }
 
+enum MatchFormat {
+  T20
+  ODI
+  TEST
+}
+
+enum TossDecision {
+  BAT
+  BOWL
+}
+
 model User {
   id           String       @id @default(uuid())
   name         String
@@ -38,13 +49,21 @@ model User {
 }
 
 model Match {
-  id             String       @id @default(uuid())
+  id             String        @id @default(uuid())
   team1          String
   team2          String
-  status         MatchStatus  @default(LIVE)
-  currentInnings Int          @default(1) @map("current_innings")
-  createdAt      DateTime     @default(now()) @map("created_at")
-  updatedAt      DateTime     @updatedAt @map("updated_at")
+  format         MatchFormat   @default(T20)
+  venue          String?
+  scheduledAt    DateTime?     @map("scheduled_at")
+  tournamentName String?       @map("tournament_name")
+  oversLimit     Int           @default(20) @map("overs_limit")
+  status         MatchStatus   @default(LIVE)
+  currentInnings Int           @default(1) @map("current_innings")
+  tossWinner     String?       @map("toss_winner")
+  tossDecision   TossDecision? @map("toss_decision")
+  isSimulated    Boolean       @default(false) @map("is_simulated")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
   innings        Innings[]
   balls          Ball[]
   predictions    Prediction[]

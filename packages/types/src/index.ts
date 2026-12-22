@@ -31,6 +31,10 @@ export interface AuthResponse {
 
 export type MatchStatus = 'UPCOMING' | 'LIVE' | 'COMPLETED';
 
+export type MatchFormat = 'T20' | 'ODI' | 'TEST';
+
+export type TossDecision = 'BAT' | 'BOWL';
+
 export type ExtraType = 'WIDE' | 'NO_BALL';
 
 export interface MatchInningsDto {
@@ -48,11 +52,57 @@ export interface MatchDto {
   id: string;
   team1: string;
   team2: string;
+  format: MatchFormat;
+  venue: string | null;
+  scheduledAt: string | null;
+  tournamentName: string | null;
+  oversLimit: number;
   status: MatchStatus;
   currentInnings: number;
+  tossWinner: string | null;
+  tossDecision: TossDecision | null;
+  isSimulated: boolean;
   createdAt: string;
   updatedAt: string;
   innings: MatchInningsDto[];
+}
+
+export interface CreateAdminMatchRequest {
+  team1: string;
+  team2: string;
+  format: MatchFormat;
+  venue: string;
+  scheduledAt: string;
+  oversLimit?: number;
+  tournamentName?: string | null;
+  tossWinner?: string | null;
+  tossDecision?: TossDecision | null;
+}
+
+export interface UpdateAdminMatchRequest {
+  team1?: string;
+  team2?: string;
+  format?: MatchFormat;
+  venue?: string;
+  scheduledAt?: string;
+  oversLimit?: number;
+  tournamentName?: string | null;
+  tossWinner?: string | null;
+  tossDecision?: TossDecision | null;
+}
+
+export interface AdminMatchesResponse {
+  matches: MatchDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface AdminMatchResponse {
+  match: MatchDto;
 }
 
 export interface BallDto {

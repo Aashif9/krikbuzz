@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import type { UserRole } from '@krikbuzz/types';
 import { env } from '../config/env';
+import { prisma } from '../config/prisma';
 import { AppError } from '../utils/errors';
 
 interface JwtPayload {
@@ -14,11 +15,11 @@ function isUserRole(value: unknown): value is UserRole {
   return value === 'FAN' || value === 'ADMIN';
 }
 
-export function authenticate(
+export async function authenticate(
   req: Request,
   _res: Response,
   next: NextFunction,
-): void {
+): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     next(new AppError(401, 'Authentication required'));
@@ -31,24 +32,45 @@ export function authenticate(
     return;
   }
 
+  let decoded: JwtPayload;
   try {
-    const decoded = jwt.verify(token, env.jwtSecret) as JwtPayload;
-    if (
-      typeof decoded.sub !== 'string' ||
-      typeof decoded.email !== 'string' ||
-      !isUserRole(decoded.role)
-    ) {
+    decoded = jwt.verify(token, env.jwtSecret, {
+      algorithms: ['HS256'],
+    }) as JwtPayload;
+  } catch {
+    next(new AppError(401, 'Invalid or expired token'));
+    return;
+  }
+
+  if (
+    typeof decoded.sub !== 'string' ||
+    decoded.sub.trim().length === 0 ||
+    typeof decoded.email !== 'string' ||
+    !isUserRole(decoded.role)
+  ) {
+    next(new AppError(401, 'Invalid or expired token'));
+    return;
+  }
+
+  try {
+    // Re-read role and existence from PostgreSQL so deleted or demoted users cannot retain stale JWT privileges.
+    const user = await prisma.user.findUnique({
+      where: { id: decoded.sub },
+      select: { id: true, email: true, role: true },
+    });
+
+    if (!user) {
       next(new AppError(401, 'Invalid or expired token'));
       return;
     }
 
     req.user = {
-      userId: decoded.sub,
-      email: decoded.email,
-      role: decoded.role,
+      userId: user.id,
+      email: user.email,
+      role: user.role,
     };
     next();
-  } catch {
-    next(new AppError(401, 'Invalid or expired token'));
+  } catch (error) {
+    next(error);
   }
 }

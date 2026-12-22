@@ -19,12 +19,22 @@ function requireEnv(name: string): string {
   return value;
 }
 
+function requireJwtSecret(nodeEnv: string): string {
+  const secret = requireEnv('JWT_SECRET');
+  if (nodeEnv === 'production' && secret.trim().length < 32) {
+    throw new Error('JWT_SECRET must be at least 32 characters in production');
+  }
+  return secret;
+}
+
+const nodeEnv = process.env.NODE_ENV ?? 'development';
+
 export const env = {
   port: parsePort(process.env.PORT),
   corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
-  nodeEnv: process.env.NODE_ENV ?? 'development',
+  nodeEnv,
   databaseUrl: requireEnv('DATABASE_URL'),
-  jwtSecret: requireEnv('JWT_SECRET'),
+  jwtSecret: requireJwtSecret(nodeEnv),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '7d',
   redisUrl: process.env.REDIS_URL?.trim() || undefined,
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() || undefined,
