@@ -207,7 +207,20 @@ export class MatchWebSocketHub {
         continue;
       }
 
-      if (event.type === 'chat' || event.type === 'commentary') {
+      if (event.type === 'ball_undone') {
+        client.lastDeliveredSeq = Math.min(
+          client.lastDeliveredSeq,
+          Math.max(0, event.undoneSeq - 1),
+        );
+        this.sendEvent(client.ws, event);
+        continue;
+      }
+
+      if (
+        event.type === 'chat' ||
+        event.type === 'commentary' ||
+        event.type === 'match_state'
+      ) {
         this.sendEvent(client.ws, event);
         continue;
       }

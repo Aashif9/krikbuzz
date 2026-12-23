@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
   WsBallEvent,
+  WsBallUndoneEvent,
   WsChatEvent,
   WsCommentaryEvent,
   WsMatchEvent,
+  WsMatchStateEvent,
 } from '@krikbuzz/types';
 import { publicEnv } from '@/lib/env';
 
@@ -20,6 +22,8 @@ export interface UseMatchWebSocketOptions {
   initialSeq?: number;
   enabled?: boolean;
   onBall?: (event: WsBallEvent) => void;
+  onBallUndone?: (event: WsBallUndoneEvent) => void;
+  onMatchState?: (event: WsMatchStateEvent) => void;
   onChat?: (event: WsChatEvent) => void;
   onCommentary?: (event: WsCommentaryEvent) => void;
   onSequenceGap?: (expectedSeq: number, receivedSeq: number) => void;
@@ -39,6 +43,8 @@ export function useMatchWebSocket({
   initialSeq = 0,
   enabled = true,
   onBall,
+  onBallUndone,
+  onMatchState,
   onChat,
   onCommentary,
   onSequenceGap,
@@ -51,6 +57,8 @@ export function useMatchWebSocket({
 
   const lastSeqRef = useRef<number>(initialSeq);
   const onBallRef = useRef(onBall);
+  const onBallUndoneRef = useRef(onBallUndone);
+  const onMatchStateRef = useRef(onMatchState);
   const onChatRef = useRef(onChat);
   const onCommentaryRef = useRef(onCommentary);
   const onSequenceGapRef = useRef(onSequenceGap);
@@ -65,6 +73,14 @@ export function useMatchWebSocket({
   useEffect(() => {
     onBallRef.current = onBall;
   }, [onBall]);
+
+  useEffect(() => {
+    onBallUndoneRef.current = onBallUndone;
+  }, [onBallUndone]);
+
+  useEffect(() => {
+    onMatchStateRef.current = onMatchState;
+  }, [onMatchState]);
 
   useEffect(() => {
     onChatRef.current = onChat;
@@ -123,6 +139,22 @@ export function useMatchWebSocket({
         }
 
         const event = parsed as WsMatchEvent;
+
+        if (event.type === 'match_state') {
+          onMatchStateRef.current?.(event);
+          return;
+        }
+
+        if (event.type === 'ball_undone') {
+          const nextSeq = Math.min(
+            lastSeqRef.current,
+            Math.max(0, event.undoneSeq - 1),
+          );
+          lastSeqRef.current = nextSeq;
+          setLastSeq(nextSeq);
+          onBallUndoneRef.current?.(event);
+          return;
+        }
 
         if (event.type === 'chat') {
           onChatRef.current?.(event);

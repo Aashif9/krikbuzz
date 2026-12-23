@@ -7,15 +7,19 @@ import type {
   ChatMessageDto,
   LeaderboardEntryDto,
   MatchDto,
+  MatchScorecardResponse,
   WsBallEvent,
+  WsBallUndoneEvent,
   WsChatEvent,
   WsCommentaryEvent,
+  WsMatchStateEvent,
 } from '@krikbuzz/types';
 import {
   fetchChatMessages,
   fetchLeaderboard,
   fetchMatchBalls,
   fetchMatchCommentary,
+  fetchMatchScorecard,
   fetchMatches,
 } from '@/services/matches';
 import { useMatchWebSocket, type WebSocketStatus } from './useMatchWebSocket';
@@ -26,6 +30,7 @@ export interface UseMatchCentreResult {
   commentariesBySeq: Record<number, BallCommentaryDto>;
   chatMessages: ChatMessageDto[];
   leaderboard: LeaderboardEntryDto[];
+  scorecard: MatchScorecardResponse | null;
   loading: boolean;
   error: string | null;
   wsStatus: WebSocketStatus;
@@ -33,6 +38,7 @@ export interface UseMatchCentreResult {
   lastSeq: number;
   appendChatMessage: (message: ChatMessageDto) => void;
   refreshLeaderboard: () => Promise<void>;
+  refreshScorecard: () => Promise<void>;
 }
 
 export function useMatchCentre(matchId: string): UseMatchCentreResult {
@@ -43,6 +49,9 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
   >({});
   const [chatMessages, setChatMessages] = useState<ChatMessageDto[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntryDto[]>([]);
+  const [scorecard, setScorecard] = useState<MatchScorecardResponse | null>(
+    null,
+  );
   const [initialSeq, setInitialSeq] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +62,15 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
       setLeaderboard(res.leaderboard);
     } catch {
       // Preserve existing leaderboard if a background refresh fails.
+    }
+  }, [matchId]);
+
+  const refreshScorecard = useCallback(async () => {
+    try {
+      const res = await fetchMatchScorecard(matchId);
+      setScorecard(res);
+    } catch {
+      // Preserve existing scorecard if background refresh fails.
     }
   }, [matchId]);
 
@@ -75,13 +93,19 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
           return;
         }
 
-        const [ballsRes, commentaryRes, leaderboardRes, chatRes] =
-          await Promise.all([
-            fetchMatchBalls(matchId, 0),
-            fetchMatchCommentary(matchId),
-            fetchLeaderboard(matchId),
-            fetchChatMessages(matchId),
-          ]);
+        const [
+          ballsRes,
+          commentaryRes,
+          leaderboardRes,
+          chatRes,
+          scorecardRes,
+        ] = await Promise.all([
+          fetchMatchBalls(matchId, 0),
+          fetchMatchCommentary(matchId),
+          fetchLeaderboard(matchId),
+          fetchChatMessages(matchId),
+          fetchMatchScorecard(matchId),
+        ]);
 
         if (!active) {
           return;
@@ -102,6 +126,7 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
         setCommentariesBySeq(commentaryMap);
         setLeaderboard(leaderboardRes.leaderboard);
         setChatMessages(chatRes.messages);
+        setScorecard(scorecardRes);
         setInitialSeq(maxSeq);
       } catch (err) {
         if (active) {
@@ -138,8 +163,35 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
       if (isOverComplete || event.match.status === 'COMPLETED') {
         void refreshLeaderboard();
       }
+      void refreshScorecard();
     },
-    [refreshLeaderboard],
+    [refreshLeaderboard, refreshScorecard],
+  );
+
+  const handleBallUndone = useCallback(
+    (event: WsBallUndoneEvent) => {
+      setMatch(event.match);
+      setBalls((prev) => prev.filter((b) => b.seq !== event.undoneSeq));
+      setCommentariesBySeq((prev) => {
+        if (!(event.undoneSeq in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[event.undoneSeq];
+        return next;
+      });
+      void refreshLeaderboard();
+      void refreshScorecard();
+    },
+    [refreshLeaderboard, refreshScorecard],
+  );
+
+  const handleMatchState = useCallback(
+    (event: WsMatchStateEvent) => {
+      setMatch(event.match);
+      void refreshScorecard();
+    },
+    [refreshScorecard],
   );
 
   const handleCommentary = useCallback((event: WsCommentaryEvent) => {
@@ -192,6 +244,8 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
     initialSeq,
     enabled: wsEnabled,
     onBall: handleBall,
+    onBallUndone: handleBallUndone,
+    onMatchState: handleMatchState,
     onCommentary: handleCommentary,
     onChat: handleChat,
     onSequenceGap: handleSequenceGap,
@@ -203,6 +257,7 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
     commentariesBySeq,
     chatMessages,
     leaderboard,
+    scorecard,
     loading,
     error,
     wsStatus,
@@ -210,5 +265,6 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
     lastSeq,
     appendChatMessage,
     refreshLeaderboard,
+    refreshScorecard,
   };
 }

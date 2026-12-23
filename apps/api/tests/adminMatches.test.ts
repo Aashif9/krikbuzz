@@ -215,10 +215,17 @@ describe('Admin Match Management (Phase A)', () => {
       .send({ team1: 'Australia' });
     expect(unsafeLiveEdit.status).toBe(409);
 
-    // Complete match without fabricating extra balls
-    const completeRes = await request(app)
+    // Unfinished LIVE match cannot be completed without force=true
+    const unforcedCompleteRes = await request(app)
       .post(`/api/admin/matches/${created.id}/complete`)
       .set('Authorization', `Bearer ${adminToken}`);
+    expect(unforcedCompleteRes.status).toBe(409);
+
+    // Complete match early with force=true without fabricating extra balls
+    const completeRes = await request(app)
+      .post(`/api/admin/matches/${created.id}/complete`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ force: true });
     expect(completeRes.status).toBe(200);
     expect(completeRes.body.match.status).toBe('COMPLETED');
     expect(completeRes.body.match.innings[0].runs).toBe(6);

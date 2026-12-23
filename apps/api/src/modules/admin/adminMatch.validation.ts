@@ -162,3 +162,103 @@ export const listAdminMatchesQuerySchema = z.object({
     .max(50, 'limit cannot exceed 50')
     .default(20),
 });
+
+const EXTRA_TYPE_VALUES = ['WIDE', 'NO_BALL', 'BYE', 'LEG_BYE'] as const;
+
+const optionalPlayerName = nullableOptionalText(80, 'Player name');
+
+const optionalPlayerId = z
+  .union([z.string().uuid('Player id must be a valid UUID'), z.null()])
+  .optional();
+
+export const recordManualBallSchema = z
+  .object({
+    runs: z.coerce
+      .number()
+      .int('Runs must be an integer')
+      .min(0, 'Runs cannot be negative')
+      .max(6, 'Runs on a single delivery cannot exceed 6'),
+    extras: z.coerce
+      .number()
+      .int('Extras must be an integer')
+      .min(0, 'Extras cannot be negative')
+      .max(7, 'Extras cannot exceed 7')
+      .default(0),
+    extraType: z.enum(EXTRA_TYPE_VALUES).nullable().default(null),
+    wicket: z.boolean().default(false),
+    dismissalType: nullableOptionalText(60, 'Dismissal type'),
+    strikerId: optionalPlayerId,
+    nonStrikerId: optionalPlayerId,
+    bowlerId: optionalPlayerId,
+    dismissedPlayerId: optionalPlayerId,
+    fielderId: optionalPlayerId,
+    nextBatterId: optionalPlayerId,
+    strikerName: optionalPlayerName,
+    nonStrikerName: optionalPlayerName,
+    bowlerName: optionalPlayerName,
+    nextBatterName: optionalPlayerName,
+    clientRequestId: z.string().trim().min(1).max(100).optional(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.extraType !== null && data.extras <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['extras'],
+        message: 'Extras must be at least 1 when extraType is specified',
+      });
+    }
+    if (data.extraType === null && data.extras > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['extraType'],
+        message: 'extraType is required when extras > 0',
+      });
+    }
+  });
+
+export const setActivePlayersSchema = z
+  .object({
+    strikerId: optionalPlayerId,
+    nonStrikerId: optionalPlayerId,
+    bowlerId: optionalPlayerId,
+    strikerName: optionalPlayerName,
+    nonStrikerName: optionalPlayerName,
+    bowlerName: optionalPlayerName,
+  })
+  .strict();
+
+export const completeAdminMatchSchema = z
+  .object({
+    force: z.boolean().optional(),
+    resultType: z.enum(['WIN', 'TIE', 'NO_RESULT']).optional(),
+    winnerTeam: nullableOptionalText(80, 'Winner team'),
+    resultText: nullableOptionalText(160, 'Result description'),
+  })
+  .strict()
+  .optional();
+
+export const updateMatchTossSchema = z
+  .object({
+    tossWinner: z
+      .string()
+      .trim()
+      .min(2, 'Toss winner is required')
+      .max(80, 'Toss winner must be at most 80 characters'),
+    tossDecision: z.enum(TOSS_DECISION_VALUES),
+  })
+  .strict();
+
+export const correctLastBallSchema = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(3, 'Correction reason must be at least 3 characters')
+      .max(200, 'Correction reason must be at most 200 characters'),
+    confirmed: z.literal(true, {
+      message: 'Explicit confirmation is required to correct a delivery',
+    }),
+    replacement: recordManualBallSchema,
+  })
+  .strict();

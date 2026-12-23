@@ -121,6 +121,7 @@ describe('WebSocket Realtime Delivery & Reconnect Replay', () => {
         team2: 'Australia',
         status: MatchStatus.LIVE,
         currentInnings: 1,
+        isSimulated: true,
         innings: { create: { inningsNumber: 1 } },
       },
     });

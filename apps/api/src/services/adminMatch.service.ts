@@ -1,17 +1,45 @@
-import { MatchStatus, type MatchFormat, type TossDecision } from '@prisma/client';
+import {
+  ExtraType,
+  InningsStatus,
+  MatchResultType,
+  MatchStatus,
+  type MatchFormat,
+  type Prisma,
+  type TossDecision,
+} from '@prisma/client';
 import type {
+  AdminDashboardResponse,
   AdminMatchesResponse,
+  CompleteMatchRequest,
+  CorrectLastBallRequest,
+  CorrectLastBallResponse,
   CreateAdminMatchRequest,
+  MatchAuditLogDto,
   MatchDto,
+  RecordManualBallRequest,
+  RecordManualBallResponse,
+  SetActivePlayersRequest,
+  UndoLastBallResponse,
   UpdateAdminMatchRequest,
+  UpdateMatchTossRequest,
 } from '@krikbuzz/types';
 import { prisma } from '../config/prisma';
 import {
   DEFAULT_OVERS_BY_FORMAT,
   MAX_OVERS_BY_FORMAT,
 } from '../modules/admin/adminMatch.validation';
-import { getMatchById, toMatchDto } from './cricketScoring.service';
+import type { CommentaryService } from './commentary.service';
+import {
+  computeLimitedOversResult,
+  getMatchById,
+  isInningsComplete,
+  recordDelivery,
+  toMatchDto,
+  undoLastDelivery,
+} from './cricketScoring.service';
+import type { BallEventPublisher } from './eventPublisher.service';
 import type { MatchSimulator } from './matchSimulator.service';
+import { resolveInningsTeams } from './scorecard.service';
 import { AppError } from '../utils/errors';
 
 function resolveTossWinner(
@@ -214,8 +242,23 @@ export async function updateAdminMatch(
   });
 }
 
-export async function startAdminMatch(matchId: string): Promise<MatchDto> {
-  return prisma.$transaction(async (tx) => {
+async function publishMatchState(
+  publisher: BallEventPublisher | undefined,
+  match: MatchDto,
+): Promise<void> {
+  if (!publisher) return;
+  await publisher.publish(match.id, {
+    type: 'match_state',
+    matchId: match.id,
+    match,
+  });
+}
+
+export async function startAdminMatch(
+  matchId: string,
+  publisher?: BallEventPublisher,
+): Promise<MatchDto> {
+  const match = await prisma.$transaction(async (tx) => {
     const locked = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM matches WHERE id = ${matchId} FOR UPDATE
     `;
@@ -259,6 +302,8 @@ export async function startAdminMatch(matchId: string): Promise<MatchDto> {
         status: MatchStatus.LIVE,
       },
       include: {
+        team1Ref: { select: { logoUrl: true } },
+        team2Ref: { select: { logoUrl: true } },
         innings: {
           orderBy: { inningsNumber: 'asc' },
         },
@@ -267,11 +312,107 @@ export async function startAdminMatch(matchId: string): Promise<MatchDto> {
 
     return toMatchDto(updated, updated.innings);
   });
+
+  await publishMatchState(publisher, match);
+  return match;
+}
+
+const CLIENT_REQUEST_TTL_MS = 60_000;
+const recentManualBallRequests = new Map<
+  string,
+  { expiresAt: number; response: RecordManualBallResponse }
+>();
+
+function getCachedBallResponse(
+  matchId: string,
+  clientRequestId: string | undefined,
+): RecordManualBallResponse | null {
+  if (!clientRequestId) return null;
+  const now = Date.now();
+  for (const [key, value] of recentManualBallRequests.entries()) {
+    if (value.expiresAt <= now) {
+      recentManualBallRequests.delete(key);
+    }
+  }
+  const hit = recentManualBallRequests.get(`${matchId}:${clientRequestId}`);
+  return hit ? hit.response : null;
+}
+
+function setCachedBallResponse(
+  matchId: string,
+  clientRequestId: string | undefined,
+  response: RecordManualBallResponse,
+): void {
+  if (!clientRequestId) return;
+  recentManualBallRequests.set(`${matchId}:${clientRequestId}`, {
+    expiresAt: Date.now() + CLIENT_REQUEST_TTL_MS,
+    response,
+  });
+}
+
+async function writeAuditLog(
+  tx: Prisma.TransactionClient,
+  matchId: string,
+  adminId: string | undefined,
+  action: string,
+  details: string,
+): Promise<void> {
+  await tx.matchAuditLog.create({
+    data: {
+      matchId,
+      adminId: adminId ?? null,
+      action,
+      details,
+    },
+  });
+}
+
+export async function getAdminDashboard(): Promise<AdminDashboardResponse> {
+  const [
+    totalMatches,
+    upcomingMatches,
+    liveMatches,
+    completedMatches,
+    totalTeams,
+    totalPlayers,
+    recentMatches,
+  ] = await Promise.all([
+    prisma.match.count(),
+    prisma.match.count({ where: { status: MatchStatus.UPCOMING } }),
+    prisma.match.count({ where: { status: MatchStatus.LIVE } }),
+    prisma.match.count({ where: { status: MatchStatus.COMPLETED } }),
+    prisma.team.count(),
+    prisma.player.count(),
+    prisma.match.findMany({
+      include: {
+        team1Ref: { select: { logoUrl: true } },
+        team2Ref: { select: { logoUrl: true } },
+        innings: { orderBy: { inningsNumber: 'asc' } },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 6,
+    }),
+  ]);
+
+  return {
+    counts: {
+      totalMatches,
+      upcomingMatches,
+      liveMatches,
+      completedMatches,
+      totalTeams,
+      totalPlayers,
+    },
+    recentMatches: recentMatches.map((m) => toMatchDto(m, m.innings)),
+  };
 }
 
 export async function completeAdminMatch(
   matchId: string,
   simulator?: MatchSimulator,
+  options: CompleteMatchRequest = {},
+  adminId?: string,
+  publisher?: BallEventPublisher,
 ): Promise<MatchDto> {
   const result = await prisma.$transaction(async (tx) => {
     const locked = await tx.$queryRaw<Array<{ id: string }>>`
@@ -283,6 +424,13 @@ export async function completeAdminMatch(
 
     const existing = await tx.match.findUnique({
       where: { id: matchId },
+      include: {
+        team1Ref: { select: { logoUrl: true } },
+        team2Ref: { select: { logoUrl: true } },
+        innings: {
+          orderBy: { inningsNumber: 'asc' },
+        },
+      },
     });
 
     if (!existing) {
@@ -296,17 +444,79 @@ export async function completeAdminMatch(
       );
     }
 
+    const inn1 = existing.innings.find((i) => i.inningsNumber === 1);
+    const inn2 = existing.innings.find((i) => i.inningsNumber === 2);
+
+    if (!options.force) {
+      const inn2Complete =
+        inn2 !== undefined &&
+        (isInningsComplete(inn2.wickets, inn2.legalBalls, existing.oversLimit) ||
+          (inn1 !== undefined && inn2.runs > inn1.runs));
+
+      if (!inn2Complete) {
+        throw new AppError(
+          409,
+          'Match has not reached a valid completion state; pass force=true to end early',
+        );
+      }
+    }
+
+    const computed = computeLimitedOversResult(existing, inn1, inn2);
+    const nextResultType = (options.resultType ??
+      computed.resultType) as MatchResultType;
+    let nextWinnerTeam: string | null = null;
+    if (nextResultType === MatchResultType.WIN) {
+      const candidateWinner = options.winnerTeam ?? computed.winnerTeam;
+      if (!candidateWinner) {
+        throw new AppError(
+          400,
+          'winnerTeam is required when resultType is WIN',
+        );
+      }
+      nextWinnerTeam = resolveTossWinner(
+        candidateWinner,
+        existing.team1,
+        existing.team2,
+      ) ?? null;
+    }
+
+    const nextResultText =
+      options.resultText?.trim() ||
+      (nextResultType === MatchResultType.NO_RESULT
+        ? 'No result'
+        : nextResultType === MatchResultType.TIE
+          ? 'Match tied'
+          : computed.resultText);
+
+    await tx.innings.updateMany({
+      where: { matchId, status: InningsStatus.IN_PROGRESS },
+      data: { status: InningsStatus.COMPLETED },
+    });
+
     const updated = await tx.match.update({
       where: { id: matchId },
       data: {
         status: MatchStatus.COMPLETED,
+        resultType: nextResultType,
+        winnerTeam: nextWinnerTeam,
+        resultText: nextResultText,
       },
       include: {
+        team1Ref: { select: { logoUrl: true } },
+        team2Ref: { select: { logoUrl: true } },
         innings: {
           orderBy: { inningsNumber: 'asc' },
         },
       },
     });
+
+    await writeAuditLog(
+      tx,
+      matchId,
+      adminId,
+      'COMPLETE_MATCH',
+      `${nextResultType}: ${nextResultText}${options.force ? ' (forced)' : ''}`,
+    );
 
     return toMatchDto(updated, updated.innings);
   });
@@ -315,5 +525,674 @@ export async function completeAdminMatch(
     await simulator.stop();
   }
 
+  await publishMatchState(publisher, result);
   return result;
+}
+
+export async function updateMatchToss(
+  matchId: string,
+  input: UpdateMatchTossRequest,
+  adminId?: string,
+  publisher?: BallEventPublisher,
+): Promise<MatchDto> {
+  const result = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM matches WHERE id = ${matchId} FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      throw new AppError(404, 'Match not found');
+    }
+
+    const match = await tx.match.findUnique({
+      where: { id: matchId },
+      include: {
+        team1Ref: { select: { logoUrl: true } },
+        team2Ref: { select: { logoUrl: true } },
+        innings: { orderBy: { inningsNumber: 'asc' } },
+      },
+    });
+    if (!match) {
+      throw new AppError(404, 'Match not found');
+    }
+    if (match.status === MatchStatus.COMPLETED) {
+      throw new AppError(409, 'Cannot update toss on a completed match');
+    }
+
+    const ballCount = await tx.ball.count({ where: { matchId } });
+    if (ballCount > 0) {
+      throw new AppError(
+        409,
+        'Cannot change toss after deliveries have been bowled',
+      );
+    }
+
+    const resolvedWinner = resolveTossWinner(
+      input.tossWinner,
+      match.team1,
+      match.team2,
+    );
+    if (!resolvedWinner) {
+      throw new AppError(400, 'Toss winner must be either Team 1 or Team 2');
+    }
+
+    const updated = await tx.match.update({
+      where: { id: matchId },
+      data: {
+        tossWinner: resolvedWinner,
+        tossDecision: input.tossDecision as TossDecision,
+      },
+      include: {
+        team1Ref: { select: { logoUrl: true } },
+        team2Ref: { select: { logoUrl: true } },
+        innings: { orderBy: { inningsNumber: 'asc' } },
+      },
+    });
+
+    await writeAuditLog(
+      tx,
+      matchId,
+      adminId,
+      'UPDATE_TOSS',
+      `${resolvedWinner} won toss and elected to ${input.tossDecision}`,
+    );
+
+    return toMatchDto(updated, updated.innings);
+  });
+
+  await publishMatchState(publisher, result);
+  return result;
+}
+
+export async function completeCurrentInnings(
+  matchId: string,
+  adminId?: string,
+  publisher?: BallEventPublisher,
+): Promise<MatchDto> {
+  const result = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM matches WHERE id = ${matchId} FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      throw new AppError(404, 'Match not found');
+    }
+
+    const match = await tx.match.findUnique({
+      where: { id: matchId },
+      include: {
+        team1Ref: { select: { logoUrl: true } },
+        team2Ref: { select: { logoUrl: true } },
+      },
+    });
+    if (!match) {
+      throw new AppError(404, 'Match not found');
+    }
+    if (match.status !== MatchStatus.LIVE) {
+      throw new AppError(409, 'Only LIVE matches can complete an innings');
+    }
+    if (match.isSimulated) {
+      throw new AppError(409, 'Cannot manually control innings on a simulated match');
+    }
+
+    const currentInnings = await tx.innings.findUnique({
+      where: {
+        matchId_inningsNumber: {
+          matchId,
+          inningsNumber: match.currentInnings,
+        },
+      },
+    });
+
+    if (!currentInnings || currentInnings.status !== InningsStatus.IN_PROGRESS) {
+      throw new AppError(
+        409,
+        `Innings ${match.currentInnings} is not currently in progress`,
+      );
+    }
+
+    await tx.innings.update({
+      where: { id: currentInnings.id },
+      data: { status: InningsStatus.COMPLETED },
+    });
+
+    await writeAuditLog(
+      tx,
+      matchId,
+      adminId,
+      'COMPLETE_INNINGS',
+      `Completed innings ${match.currentInnings} at ${currentInnings.runs}/${currentInnings.wickets}`,
+    );
+
+    const allInnings = await tx.innings.findMany({
+      where: { matchId },
+      orderBy: { inningsNumber: 'asc' },
+    });
+
+    return toMatchDto(match, allInnings);
+  });
+
+  await publishMatchState(publisher, result);
+  return result;
+}
+
+export async function startNextInnings(
+  matchId: string,
+  adminId?: string,
+  publisher?: BallEventPublisher,
+): Promise<MatchDto> {
+  const result = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM matches WHERE id = ${matchId} FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      throw new AppError(404, 'Match not found');
+    }
+
+    const match = await tx.match.findUnique({
+      where: { id: matchId },
+      include: {
+        team1Ref: { select: { logoUrl: true } },
+        team2Ref: { select: { logoUrl: true } },
+        innings: { orderBy: { inningsNumber: 'asc' } },
+      },
+    });
+    if (!match) {
+      throw new AppError(404, 'Match not found');
+    }
+    if (match.status !== MatchStatus.LIVE) {
+      throw new AppError(409, 'Match must be LIVE to start the next innings');
+    }
+    if (match.isSimulated) {
+      throw new AppError(409, 'Cannot manually control innings on a simulated match');
+    }
+    if (match.format === 'TEST') {
+      throw new AppError(
+        400,
+        'Multi-day Test innings transitions are not supported; only 2-innings limited-overs matches are supported',
+      );
+    }
+
+    const activeInnings = match.innings.filter(
+      (inn) => inn.status === InningsStatus.IN_PROGRESS,
+    );
+    if (activeInnings.length > 0) {
+      throw new AppError(
+        409,
+        `Cannot start next innings while innings ${activeInnings[0]!.inningsNumber} is still IN_PROGRESS`,
+      );
+    }
+
+    const inn1 = match.innings.find((inn) => inn.inningsNumber === 1);
+    if (!inn1 || inn1.status !== InningsStatus.COMPLETED) {
+      throw new AppError(
+        409,
+        'Innings 1 must be completed before starting Innings 2',
+      );
+    }
+
+    if (match.currentInnings >= 2) {
+      throw new AppError(
+        409,
+        `Limited-overs ${match.format} matches support at most 2 innings`,
+      );
+    }
+
+    await tx.innings.upsert({
+      where: {
+        matchId_inningsNumber: {
+          matchId,
+          inningsNumber: 2,
+        },
+      },
+      update: { status: InningsStatus.IN_PROGRESS },
+      create: {
+        matchId,
+        inningsNumber: 2,
+        status: InningsStatus.IN_PROGRESS,
+      },
+    });
+
+    const updatedMatch = await tx.match.update({
+      where: { id: matchId },
+      data: { currentInnings: 2 },
+      include: {
+        team1Ref: { select: { logoUrl: true } },
+        team2Ref: { select: { logoUrl: true } },
+        innings: { orderBy: { inningsNumber: 'asc' } },
+      },
+    });
+
+    await writeAuditLog(
+      tx,
+      matchId,
+      adminId,
+      'START_INNINGS',
+      'Started innings 2',
+    );
+
+    return toMatchDto(updatedMatch, updatedMatch.innings);
+  });
+
+  await publishMatchState(publisher, result);
+  return result;
+}
+
+export interface ManualScoringDependencies {
+  publisher?: BallEventPublisher;
+  commentaryService?: CommentaryService;
+}
+
+async function resolveAndValidatePlayerSelections(
+  matchId: string,
+  inningsNumber: number,
+  selections: {
+    strikerId?: string | null;
+    nonStrikerId?: string | null;
+    bowlerId?: string | null;
+    dismissedPlayerId?: string | null;
+    fielderId?: string | null;
+    nextBatterId?: string | null;
+  },
+): Promise<Map<string, string>> {
+  const ids = [
+    selections.strikerId,
+    selections.nonStrikerId,
+    selections.bowlerId,
+    selections.dismissedPlayerId,
+    selections.fielderId,
+    selections.nextBatterId,
+  ].filter((id): id is string => typeof id === 'string' && id.length > 0);
+
+  const namesById = new Map<string, string>();
+  if (ids.length === 0) {
+    return namesById;
+  }
+
+  if (
+    selections.strikerId &&
+    selections.nonStrikerId &&
+    selections.strikerId === selections.nonStrikerId
+  ) {
+    throw new AppError(400, 'Striker and non-striker must be different players');
+  }
+
+  const match = await prisma.match.findUnique({
+    where: { id: matchId },
+    include: {
+      matchPlayers: {
+        include: { player: true },
+      },
+    },
+  });
+
+  if (!match) {
+    throw new AppError(404, 'Match not found');
+  }
+
+  const { battingTeamId, bowlingTeamId } = resolveInningsTeams(
+    match,
+    inningsNumber,
+  );
+  const byPlayerId = new Map(
+    match.matchPlayers.map((mp) => [mp.playerId, mp]),
+  );
+
+  const checkPlayer = (
+    playerId: string | null | undefined,
+    expectedTeamId: string | null,
+    roleLabel: string,
+  ) => {
+    if (!playerId) return;
+    const mp = byPlayerId.get(playerId);
+    if (!mp) {
+      throw new AppError(
+        400,
+        `${roleLabel} is not registered in this match squad`,
+      );
+    }
+    if (!mp.isPlaying) {
+      throw new AppError(
+        400,
+        `${roleLabel} is not in the Playing XI for this match`,
+      );
+    }
+    if (expectedTeamId && mp.teamId !== expectedTeamId) {
+      throw new AppError(
+        400,
+        `${roleLabel} does not belong to the correct team for innings ${inningsNumber}`,
+      );
+    }
+    namesById.set(playerId, mp.player.fullName);
+  };
+
+  checkPlayer(selections.strikerId, battingTeamId, 'Striker');
+  checkPlayer(selections.nonStrikerId, battingTeamId, 'Non-striker');
+  checkPlayer(selections.nextBatterId, battingTeamId, 'Next batter');
+  checkPlayer(selections.dismissedPlayerId, battingTeamId, 'Dismissed batter');
+  checkPlayer(selections.bowlerId, bowlingTeamId, 'Bowler');
+  checkPlayer(selections.fielderId, bowlingTeamId, 'Fielder');
+
+  return namesById;
+}
+
+export async function setActivePlayers(
+  matchId: string,
+  input: SetActivePlayersRequest,
+  publisher?: BallEventPublisher,
+): Promise<MatchDto> {
+  const preMatch = await prisma.match.findUnique({
+    where: { id: matchId },
+    include: {
+      innings: { orderBy: { inningsNumber: 'asc' } },
+    },
+  });
+  if (!preMatch) {
+    throw new AppError(404, 'Match not found');
+  }
+  if (preMatch.status !== MatchStatus.LIVE) {
+    throw new AppError(409, 'Active players can only be updated on a LIVE match');
+  }
+  if (preMatch.isSimulated) {
+    throw new AppError(409, 'Cannot manually set players on a simulated match');
+  }
+
+  const currentInnings = preMatch.innings.find(
+    (inn) => inn.inningsNumber === preMatch.currentInnings,
+  );
+  const nextStrikerId =
+    input.strikerId !== undefined
+      ? input.strikerId
+      : (currentInnings?.strikerId ?? null);
+  const nextNonStrikerId =
+    input.nonStrikerId !== undefined
+      ? input.nonStrikerId
+      : (currentInnings?.nonStrikerId ?? null);
+  const nextBowlerId =
+    input.bowlerId !== undefined
+      ? input.bowlerId
+      : (currentInnings?.bowlerId ?? null);
+
+  const playerNames = await resolveAndValidatePlayerSelections(
+    matchId,
+    preMatch.currentInnings,
+    {
+      strikerId: nextStrikerId,
+      nonStrikerId: nextNonStrikerId,
+      bowlerId: nextBowlerId,
+    },
+  );
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM matches WHERE id = ${matchId} FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      throw new AppError(404, 'Match not found');
+    }
+
+    const match = await tx.match.findUnique({
+      where: { id: matchId },
+      include: {
+        team1Ref: { select: { logoUrl: true } },
+        team2Ref: { select: { logoUrl: true } },
+      },
+    });
+
+    if (!match) {
+      throw new AppError(404, 'Match not found');
+    }
+    if (match.status !== MatchStatus.LIVE) {
+      throw new AppError(409, 'Active players can only be updated on a LIVE match');
+    }
+    if (match.isSimulated) {
+      throw new AppError(409, 'Cannot manually set players on a simulated match');
+    }
+
+    const existingInnings = await tx.innings.findUnique({
+      where: {
+        matchId_inningsNumber: {
+          matchId,
+          inningsNumber: match.currentInnings,
+        },
+      },
+    });
+
+    const resolvedStrikerName =
+      nextStrikerId && playerNames.has(nextStrikerId)
+        ? playerNames.get(nextStrikerId)!
+        : input.strikerName !== undefined
+          ? input.strikerName
+          : (existingInnings?.strikerName ?? null);
+
+    const resolvedNonStrikerName =
+      nextNonStrikerId && playerNames.has(nextNonStrikerId)
+        ? playerNames.get(nextNonStrikerId)!
+        : input.nonStrikerName !== undefined
+          ? input.nonStrikerName
+          : (existingInnings?.nonStrikerName ?? null);
+
+    const resolvedBowlerName =
+      nextBowlerId && playerNames.has(nextBowlerId)
+        ? playerNames.get(nextBowlerId)!
+        : input.bowlerName !== undefined
+          ? input.bowlerName
+          : (existingInnings?.bowlerName ?? null);
+
+    await tx.innings.upsert({
+      where: {
+        matchId_inningsNumber: {
+          matchId,
+          inningsNumber: match.currentInnings,
+        },
+      },
+      update: {
+        strikerId: nextStrikerId,
+        nonStrikerId: nextNonStrikerId,
+        bowlerId: nextBowlerId,
+        strikerName: resolvedStrikerName,
+        nonStrikerName: resolvedNonStrikerName,
+        bowlerName: resolvedBowlerName,
+      },
+      create: {
+        matchId,
+        inningsNumber: match.currentInnings,
+        strikerId: nextStrikerId,
+        nonStrikerId: nextNonStrikerId,
+        bowlerId: nextBowlerId,
+        strikerName: resolvedStrikerName,
+        nonStrikerName: resolvedNonStrikerName,
+        bowlerName: resolvedBowlerName,
+      },
+    });
+
+    const allInnings = await tx.innings.findMany({
+      where: { matchId },
+      orderBy: { inningsNumber: 'asc' },
+    });
+
+    return toMatchDto(match, allInnings);
+  });
+
+  await publishMatchState(publisher, updated);
+  return updated;
+}
+
+export async function recordManualBall(
+  matchId: string,
+  input: RecordManualBallRequest,
+  deps: ManualScoringDependencies = {},
+): Promise<RecordManualBallResponse> {
+  const cached = getCachedBallResponse(matchId, input.clientRequestId);
+  if (cached) {
+    return cached;
+  }
+
+  const match = await prisma.match.findUnique({
+    where: { id: matchId },
+    select: { id: true, status: true, isSimulated: true, currentInnings: true },
+  });
+
+  if (!match) {
+    throw new AppError(404, 'Match not found');
+  }
+  if (match.isSimulated) {
+    throw new AppError(409, 'Simulated matches cannot be scored manually');
+  }
+  if (match.status !== MatchStatus.LIVE) {
+    throw new AppError(
+      409,
+      `Match must be LIVE for manual scoring (current status: ${match.status})`,
+    );
+  }
+
+  const playerNames = await resolveAndValidatePlayerSelections(
+    matchId,
+    match.currentInnings,
+    {
+      strikerId: input.strikerId,
+      nonStrikerId: input.nonStrikerId,
+      bowlerId: input.bowlerId,
+      dismissedPlayerId: input.dismissedPlayerId,
+      fielderId: input.fielderId,
+      nextBatterId: input.nextBatterId,
+    },
+  );
+
+  const result = await recordDelivery(matchId, {
+    runs: input.runs,
+    extras: input.extras ?? 0,
+    extraType: (input.extraType ?? null) as ExtraType | null,
+    wicket: input.wicket ?? false,
+    dismissalType: input.dismissalType ?? null,
+    strikerId: input.strikerId,
+    nonStrikerId: input.nonStrikerId,
+    bowlerId: input.bowlerId,
+    dismissedPlayerId: input.dismissedPlayerId,
+    fielderId: input.fielderId,
+    nextBatterId: input.nextBatterId,
+    strikerName:
+      input.strikerId && playerNames.has(input.strikerId)
+        ? playerNames.get(input.strikerId)!
+        : input.strikerName,
+    nonStrikerName:
+      input.nonStrikerId && playerNames.has(input.nonStrikerId)
+        ? playerNames.get(input.nonStrikerId)!
+        : input.nonStrikerName,
+    bowlerName:
+      input.bowlerId && playerNames.has(input.bowlerId)
+        ? playerNames.get(input.bowlerId)!
+        : input.bowlerName,
+    nextBatterName:
+      input.nextBatterId && playerNames.has(input.nextBatterId)
+        ? playerNames.get(input.nextBatterId)!
+        : input.nextBatterName,
+  });
+
+  if (!result) {
+    throw new AppError(409, 'Match is no longer LIVE');
+  }
+
+  setCachedBallResponse(matchId, input.clientRequestId, result);
+
+  if (deps.publisher) {
+    await deps.publisher.publish(matchId, {
+      type: 'ball',
+      seq: result.ball.seq,
+      matchId,
+      ball: result.ball,
+      match: result.match,
+    });
+  }
+
+  if (deps.commentaryService) {
+    void deps.commentaryService
+      .generateAndPublishForBall(matchId, result.ball)
+      .catch((error) => {
+        console.error('Manual ball commentary generation failed:', error);
+      });
+  }
+
+  return result;
+}
+
+export async function undoManualBall(
+  matchId: string,
+  deps: ManualScoringDependencies = {},
+  adminId?: string,
+): Promise<UndoLastBallResponse> {
+  const result = await undoLastDelivery(matchId);
+
+  await prisma.matchAuditLog.create({
+    data: {
+      matchId,
+      adminId: adminId ?? null,
+      action: 'UNDO_BALL',
+      details: `Undid delivery #${result.undoneSeq}`,
+    },
+  });
+
+  if (deps.publisher) {
+    await deps.publisher.publish(matchId, {
+      type: 'ball_undone',
+      matchId,
+      undoneSeq: result.undoneSeq,
+      match: result.match,
+    });
+  }
+
+  return result;
+}
+
+export async function correctLastBall(
+  matchId: string,
+  input: CorrectLastBallRequest,
+  deps: ManualScoringDependencies = {},
+  adminId?: string,
+): Promise<CorrectLastBallResponse> {
+  const undone = await undoLastDelivery(matchId);
+
+  if (deps.publisher) {
+    await deps.publisher.publish(matchId, {
+      type: 'ball_undone',
+      matchId,
+      undoneSeq: undone.undoneSeq,
+      match: undone.match,
+    });
+  }
+
+  const recorded = await recordManualBall(matchId, input.replacement, deps);
+
+  await prisma.matchAuditLog.create({
+    data: {
+      matchId,
+      adminId: adminId ?? null,
+      action: 'CORRECT_BALL',
+      details: `Corrected delivery #${undone.undoneSeq} -> #${recorded.ball.seq}: ${input.reason}`,
+    },
+  });
+
+  return {
+    undoneSeq: undone.undoneSeq,
+    ball: recorded.ball,
+    match: recorded.match,
+    innings: recorded.innings,
+  };
+}
+
+export async function getMatchAuditLogs(
+  matchId: string,
+): Promise<MatchAuditLogDto[]> {
+  const logs = await prisma.matchAuditLog.findMany({
+    where: { matchId },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+  });
+
+  return logs.map((log) => ({
+    id: log.id,
+    matchId: log.matchId,
+    adminId: log.adminId,
+    action: log.action,
+    details: log.details,
+    createdAt: log.createdAt.toISOString(),
+  }));
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { AskMatchPanel } from '@/components/AskMatchPanel';
@@ -17,15 +17,19 @@ import { ScorecardPanel } from '@/components/ScorecardPanel';
 import { StitchIcon } from '@/components/StitchIcon';
 import { useMatchCentre } from '@/hooks/useMatchCentre';
 
-function isMatchTab(value: string | null): value is MatchTabId {
-  return (
-    value === 'live' ||
+function parseMatchTab(value: string | null): MatchTabId {
+  if (value === 'live' || value === 'overview') return 'overview';
+  if (
     value === 'scorecard' ||
+    value === 'commentary' ||
     value === 'predictions' ||
     value === 'leaderboard' ||
     value === 'chat' ||
     value === 'ask'
-  );
+  ) {
+    return value;
+  }
+  return 'overview';
 }
 
 export default function MatchCentrePage({
@@ -43,6 +47,7 @@ export default function MatchCentrePage({
     commentariesBySeq,
     chatMessages,
     leaderboard,
+    scorecard,
     loading,
     error,
     hasSequenceGap,
@@ -50,17 +55,23 @@ export default function MatchCentrePage({
     refreshLeaderboard,
   } = useMatchCentre(matchId);
 
-  const [activeTab, setActiveTab] = useState<MatchTabId>(
-    isMatchTab(tabParam) ? tabParam : 'live',
-  );
+  const [activeTab, setActiveTab] = useState<MatchTabId>(parseMatchTab(tabParam));
+  const initialMaxSeqRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setActiveTab(isMatchTab(tabParam) ? tabParam : 'live');
+    if (!loading && initialMaxSeqRef.current === null) {
+      initialMaxSeqRef.current =
+        balls.length > 0 ? balls[balls.length - 1]!.seq : 0;
+    }
+  }, [loading, balls]);
+
+  useEffect(() => {
+    setActiveTab(parseMatchTab(tabParam));
   }, [tabParam]);
 
   if (loading) {
     return (
-      <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
         <div className="h-48 animate-pulse rounded-md border border-light-outline bg-light-surface-card" />
         <div className="h-80 animate-pulse rounded-md border border-light-outline bg-light-surface-card" />
       </main>
@@ -93,9 +104,13 @@ export default function MatchCentrePage({
     ? commentariesBySeq[latestBall.seq]
     : undefined;
   const topFans = leaderboard.slice(0, 3);
+  const activeInnings = match.innings.find(
+    (inn) => inn.inningsNumber === match.currentInnings,
+  );
+  const animateAfterSeq = initialMaxSeqRef.current ?? Number.MAX_SAFE_INTEGER;
 
   return (
-    <div>
+    <div className="overflow-x-hidden">
       <BroadcastScoreboard
         match={match}
         activeTab={activeTab}
@@ -110,13 +125,50 @@ export default function MatchCentrePage({
           </p>
         )}
 
-        {activeTab === 'live' && (
+        {activeTab === 'overview' && (
           <div className="space-y-6">
             <OverBallStrip match={match} balls={balls} />
 
+            {(activeInnings?.strikerName ||
+              activeInnings?.nonStrikerName ||
+              activeInnings?.bowlerName) && (
+              <div className="rounded-md border border-light-outline bg-light-surface-card px-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-4">
+                  {activeInnings.strikerName && (
+                    <span>
+                      Striker:{' '}
+                      <strong className="text-light-on-surface">
+                        {activeInnings.strikerName}*
+                      </strong>
+                    </span>
+                  )}
+                  {activeInnings.nonStrikerName && (
+                    <span>
+                      Non-Striker:{' '}
+                      <strong className="text-light-on-surface">
+                        {activeInnings.nonStrikerName}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+                {activeInnings.bowlerName && (
+                  <span>
+                    Bowler:{' '}
+                    <strong className="text-light-primary">
+                      {activeInnings.bowlerName}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
               <div className="lg:col-span-8">
-                <BallFeed balls={balls} commentariesBySeq={commentariesBySeq} />
+                <BallFeed
+                  balls={balls}
+                  commentariesBySeq={commentariesBySeq}
+                  animateAfterSeq={animateAfterSeq}
+                />
               </div>
 
               <aside className="space-y-5 lg:col-span-4">
@@ -183,7 +235,17 @@ export default function MatchCentrePage({
           <ScorecardPanel
             match={match}
             balls={balls}
-            onBackToLive={() => setActiveTab('live')}
+            scorecard={scorecard}
+            onBackToLive={() => setActiveTab('overview')}
+          />
+        )}
+
+        {activeTab === 'commentary' && (
+          <BallFeed
+            balls={balls}
+            commentariesBySeq={commentariesBySeq}
+            animateAfterSeq={animateAfterSeq}
+            title="Ball-by-Ball & AI Commentary"
           />
         )}
 

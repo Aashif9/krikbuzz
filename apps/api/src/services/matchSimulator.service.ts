@@ -266,10 +266,14 @@ export class MatchSimulator {
 
     const targetMatch = await prisma.match.findUnique({
       where: { id: this.matchId },
-      select: { id: true, status: true },
+      select: { id: true, status: true, isSimulated: true },
     });
 
-    if (!targetMatch || targetMatch.status !== MatchStatus.LIVE) {
+    if (
+      !targetMatch ||
+      targetMatch.status !== MatchStatus.LIVE ||
+      !targetMatch.isSimulated
+    ) {
       await this.lease.release();
       return false;
     }

@@ -1,8 +1,13 @@
+'use client';
+
+import { motion, useReducedMotion } from 'framer-motion';
 import type { BallCommentaryDto, BallDto } from '@krikbuzz/types';
 
 interface BallFeedProps {
   balls: BallDto[];
   commentariesBySeq: Record<number, BallCommentaryDto>;
+  animateAfterSeq?: number;
+  title?: string;
 }
 
 function getBadge(ball: BallDto): { label: string; className: string } {
@@ -22,6 +27,18 @@ function getBadge(ball: BallDto): { label: string; className: string } {
     return {
       label: 'NB',
       className: 'bg-light-warning-container text-light-on-warning-container',
+    };
+  }
+  if (ball.extraType === 'BYE') {
+    return {
+      label: 'B',
+      className: 'bg-light-surface-elevated text-light-on-surface',
+    };
+  }
+  if (ball.extraType === 'LEG_BYE') {
+    return {
+      label: 'LB',
+      className: 'bg-light-surface-elevated text-light-on-surface',
     };
   }
   if (ball.runs === 6) {
@@ -51,13 +68,19 @@ function getBadge(ball: BallDto): { label: string; className: string } {
 function describeBall(ball: BallDto): string {
   const totalRuns = ball.runs + ball.extras;
   if (ball.wicket) {
-    return 'WICKET!';
+    return ball.dismissalType ? `WICKET (${ball.dismissalType})!` : 'WICKET!';
   }
   if (ball.extraType === 'WIDE') {
     return `Wide ball (${totalRuns} extra${totalRuns === 1 ? '' : 's'})`;
   }
   if (ball.extraType === 'NO_BALL') {
     return `No-ball (${totalRuns} run${totalRuns === 1 ? '' : 's'})`;
+  }
+  if (ball.extraType === 'BYE') {
+    return `Bye (${totalRuns} run${totalRuns === 1 ? '' : 's'})`;
+  }
+  if (ball.extraType === 'LEG_BYE') {
+    return `Leg-bye (${totalRuns} run${totalRuns === 1 ? '' : 's'})`;
   }
   if (ball.runs === 6) {
     return 'SIX! Maximum.';
@@ -71,10 +94,15 @@ function describeBall(ball: BallDto): string {
   return `${ball.runs} run${ball.runs === 1 ? '' : 's'}.`;
 }
 
-export function BallFeed({ balls, commentariesBySeq }: BallFeedProps) {
+export function BallFeed({
+  balls,
+  commentariesBySeq,
+  animateAfterSeq = Number.MAX_SAFE_INTEGER,
+  title = 'Live Ball-by-Ball',
+}: BallFeedProps) {
+  const prefersReducedMotion = useReducedMotion();
   const ordered = [...balls].sort((a, b) => b.seq - a.seq);
 
-  // Precompute total runs per (innings, over) so we can show End of Over banners.
   const overTotals = new Map<string, number>();
   for (const ball of balls) {
     const key = `${ball.innings}-${ball.over}`;
@@ -85,7 +113,7 @@ export function BallFeed({ balls, commentariesBySeq }: BallFeedProps) {
     <div className="bg-light-surface-card border border-light-outline rounded-md p-4 shadow-sm">
       <div className="flex items-center justify-between pb-3 border-b border-light-outline mb-1">
         <h3 className="font-display text-headline-sm text-light-on-surface">
-          Live Ball-by-Ball
+          {title}
         </h3>
         <span className="text-body-sm text-light-on-surface-muted font-mono tabular-nums">
           {ordered.length} deliveries
@@ -97,7 +125,7 @@ export function BallFeed({ balls, commentariesBySeq }: BallFeedProps) {
           Waiting for the first delivery from the match feed...
         </div>
       ) : (
-        <div className="divide-y divide-light-outline max-h-[540px] overflow-y-auto pr-1">
+        <div className="divide-y divide-light-outline max-h-[580px] overflow-y-auto pr-1">
           {ordered.map((ball, idx) => {
             const badge = getBadge(ball);
             const commentary = commentariesBySeq[ball.seq];
@@ -109,6 +137,8 @@ export function BallFeed({ balls, commentariesBySeq }: BallFeedProps) {
                 prevDisplayed.innings !== ball.innings);
             const overTotal =
               overTotals.get(`${ball.innings}-${ball.over}`) ?? 0;
+            const shouldAnimate =
+              !prefersReducedMotion && ball.seq > animateAfterSeq;
 
             return (
               <div key={ball.seq}>
@@ -123,7 +153,10 @@ export function BallFeed({ balls, commentariesBySeq }: BallFeedProps) {
                   </div>
                 )}
 
-                <div
+                <motion.div
+                  initial={shouldAnimate ? { opacity: 0, y: -6 } : false}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.2 }}
                   className={`py-3 flex items-start gap-3 ${
                     ball.wicket
                       ? 'bg-light-error-container/25 px-2 -mx-2 rounded'
@@ -141,7 +174,7 @@ export function BallFeed({ balls, commentariesBySeq }: BallFeedProps) {
                     {badge.label}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span
                         className={`text-body-md font-medium ${
                           ball.wicket
@@ -151,14 +184,25 @@ export function BallFeed({ balls, commentariesBySeq }: BallFeedProps) {
                       >
                         {describeBall(ball)}
                       </span>
+                      {(ball.bowlerName || ball.strikerName) && (
+                        <span className="text-xs text-light-on-surface-muted">
+                          {ball.bowlerName ? `${ball.bowlerName} to ` : ''}
+                          {ball.strikerName ?? ''}
+                        </span>
+                      )}
                     </div>
                     {commentary && (
-                      <p className="text-body-sm text-light-on-surface-muted mt-1 leading-relaxed">
-                        {commentary.text}
-                      </p>
+                      <div className="mt-1.5 rounded border-l-2 border-light-secondary bg-light-secondary-container/20 px-2.5 py-1.5">
+                        <span className="mr-1.5 text-[10px] font-bold uppercase tracking-wider text-light-secondary">
+                          AI Commentary ({commentary.source}):
+                        </span>
+                        <span className="text-body-sm text-light-on-surface-muted leading-relaxed">
+                          {commentary.text}
+                        </span>
+                      </div>
                     )}
                   </div>
-                </div>
+                </motion.div>
               </div>
             );
           })}

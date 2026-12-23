@@ -16,6 +16,7 @@ import { getBallsSince, listMatches } from '../services/cricketScoring.service';
 import { prisma } from '../config/prisma';
 import { getLeaderboard, submitPrediction } from '../services/prediction.service';
 import { InMemorySlidingWindowRateLimiter } from '../services/rateLimiter.service';
+import { getMatchScorecard } from '../services/scorecard.service';
 import { AppError } from '../utils/errors';
 
 const sinceQuerySchema = z.object({
@@ -45,6 +46,22 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
       next(error);
     }
   });
+
+  router.get(
+    '/:id/scorecard',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const scorecard = await getMatchScorecard(matchId);
+        res.status(200).json(scorecard);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   router.get(
     '/:id/balls',

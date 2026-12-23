@@ -2,22 +2,72 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { authenticate } from '../middleware/authenticate';
 import { authorize } from '../middleware/authorize';
 import {
+  completeAdminMatchSchema,
+  correctLastBallSchema,
   createAdminMatchSchema,
   listAdminMatchesQuerySchema,
+  recordManualBallSchema,
+  setActivePlayersSchema,
   updateAdminMatchSchema,
+  updateMatchTossSchema,
 } from '../modules/admin/adminMatch.validation';
 import {
   completeAdminMatch,
+  completeCurrentInnings,
+  correctLastBall,
   createAdminMatch,
+  getAdminDashboard,
   getAdminMatch,
+  getMatchAuditLogs,
   listAdminMatches,
+  recordManualBall,
+  setActivePlayers,
   startAdminMatch,
+  startNextInnings,
+  undoManualBall,
   updateAdminMatch,
+  updateMatchToss,
+  type ManualScoringDependencies,
 } from '../services/adminMatch.service';
+import {
+  assignMatchTeamsSchema,
+  createPlayerSchema,
+  createTeamSchema,
+  updateMatchSquadSchema,
+  updatePlayerSchema,
+  updateTeamSchema,
+} from '../modules/admin/teamPlayer.validation';
+import {
+  assignMatchTeams,
+  createPlayer,
+  createTeam,
+  deletePlayer,
+  deleteTeam,
+  getMatchSquad,
+  getPlayerById,
+  getTeamById,
+  listPlayersByTeam,
+  listTeams,
+  updateMatchSquad,
+  updatePlayer,
+  updateTeam,
+} from '../services/teamPlayer.service';
 import type { MatchSimulator } from '../services/matchSimulator.service';
 import { AppError } from '../utils/errors';
 
-export function createAdminRouter(simulator?: MatchSimulator): Router {
+export interface AdminRouterOptions extends ManualScoringDependencies {
+  simulator?: MatchSimulator;
+}
+
+export function createAdminRouter(
+  options: AdminRouterOptions | MatchSimulator = {},
+): Router {
+  const resolved: AdminRouterOptions =
+    'getMatchId' in options && typeof options.getMatchId === 'function'
+      ? { simulator: options }
+      : (options as AdminRouterOptions);
+
+  const { simulator, publisher, commentaryService } = resolved;
   const router = Router();
 
   router.use(authenticate, authorize('ADMIN'));
@@ -67,6 +117,18 @@ export function createAdminRouter(simulator?: MatchSimulator): Router {
           matchId: simulator.getMatchId(),
           running: simulator.isRunning(),
         });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/dashboard',
+    async (_req: Request, res: Response, next: NextFunction) => {
+      try {
+        const dashboard = await getAdminDashboard();
+        res.status(200).json(dashboard);
       } catch (error) {
         next(error);
       }
@@ -140,7 +202,7 @@ export function createAdminRouter(simulator?: MatchSimulator): Router {
         if (!matchId) {
           throw new AppError(400, 'Match id is required');
         }
-        const match = await startAdminMatch(matchId);
+        const match = await startAdminMatch(matchId, publisher);
         res.status(200).json({ match });
       } catch (error) {
         next(error);
@@ -156,8 +218,353 @@ export function createAdminRouter(simulator?: MatchSimulator): Router {
         if (!matchId) {
           throw new AppError(400, 'Match id is required');
         }
-        const match = await completeAdminMatch(matchId, simulator);
+        const body =
+          req.body && Object.keys(req.body).length > 0
+            ? completeAdminMatchSchema.parse(req.body)
+            : undefined;
+        const match = await completeAdminMatch(
+          matchId,
+          simulator,
+          body ?? {},
+          req.user?.userId,
+          publisher,
+        );
         res.status(200).json({ match });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.patch(
+    '/matches/:id/toss',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) throw new AppError(400, 'Match id is required');
+        const input = updateMatchTossSchema.parse(req.body);
+        const match = await updateMatchToss(
+          matchId,
+          input,
+          req.user?.userId,
+          publisher,
+        );
+        res.status(200).json({ match });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/matches/:id/innings/complete',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) throw new AppError(400, 'Match id is required');
+        const match = await completeCurrentInnings(
+          matchId,
+          req.user?.userId,
+          publisher,
+        );
+        res.status(200).json({ match });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/matches/:id/innings/start',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) throw new AppError(400, 'Match id is required');
+        const match = await startNextInnings(
+          matchId,
+          req.user?.userId,
+          publisher,
+        );
+        res.status(200).json({ match });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.patch(
+    '/matches/:id/players',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const input = setActivePlayersSchema.parse(req.body);
+        const match = await setActivePlayers(matchId, input, publisher);
+        res.status(200).json({ match });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/matches/:id/balls',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const input = recordManualBallSchema.parse(req.body);
+        const result = await recordManualBall(matchId, input, {
+          publisher,
+          commentaryService,
+        });
+        res.status(201).json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.delete(
+    '/matches/:id/balls/last',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const result = await undoManualBall(
+          matchId,
+          { publisher },
+          req.user?.userId,
+        );
+        res.status(200).json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/matches/:id/balls/correct',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const input = correctLastBallSchema.parse(req.body);
+        const result = await correctLastBall(
+          matchId,
+          input,
+          { publisher, commentaryService },
+          req.user?.userId,
+        );
+        res.status(200).json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/matches/:id/audit',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const logs = await getMatchAuditLogs(matchId);
+        res.status(200).json({ logs });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  // Team management
+  router.post(
+    '/teams',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const input = createTeamSchema.parse(req.body);
+        const team = await createTeam(input);
+        res.status(201).json({ team });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get('/teams', async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      const teams = await listTeams();
+      res.status(200).json({ teams });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get(
+    '/teams/:id',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const teamId = req.params.id?.trim();
+        if (!teamId) throw new AppError(400, 'Team id is required');
+        const team = await getTeamById(teamId);
+        res.status(200).json({ team });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.patch(
+    '/teams/:id',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const teamId = req.params.id?.trim();
+        if (!teamId) throw new AppError(400, 'Team id is required');
+        const input = updateTeamSchema.parse(req.body);
+        const team = await updateTeam(teamId, input);
+        res.status(200).json({ team });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.delete(
+    '/teams/:id',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const teamId = req.params.id?.trim();
+        if (!teamId) throw new AppError(400, 'Team id is required');
+        await deleteTeam(teamId);
+        res.status(204).send();
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  // Player management
+  router.post(
+    '/teams/:teamId/players',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const teamId = req.params.teamId?.trim();
+        if (!teamId) throw new AppError(400, 'Team id is required');
+        const input = createPlayerSchema.parse(req.body);
+        const player = await createPlayer(teamId, input);
+        res.status(201).json({ player });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/teams/:teamId/players',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const teamId = req.params.teamId?.trim();
+        if (!teamId) throw new AppError(400, 'Team id is required');
+        const players = await listPlayersByTeam(teamId);
+        res.status(200).json({ players });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/players/:id',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const playerId = req.params.id?.trim();
+        if (!playerId) throw new AppError(400, 'Player id is required');
+        const player = await getPlayerById(playerId);
+        res.status(200).json({ player });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.patch(
+    '/players/:id',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const playerId = req.params.id?.trim();
+        if (!playerId) throw new AppError(400, 'Player id is required');
+        const input = updatePlayerSchema.parse(req.body);
+        const player = await updatePlayer(playerId, input);
+        res.status(200).json({ player });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.delete(
+    '/players/:id',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const playerId = req.params.id?.trim();
+        if (!playerId) throw new AppError(400, 'Player id is required');
+        await deletePlayer(playerId);
+        res.status(204).send();
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  // Match team assignment & squad
+  router.patch(
+    '/matches/:id/teams',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) throw new AppError(400, 'Match id is required');
+        const input = assignMatchTeamsSchema.parse(req.body);
+        const match = await assignMatchTeams(matchId, input);
+        res.status(200).json({ match });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/matches/:id/squad',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) throw new AppError(400, 'Match id is required');
+        const squad = await getMatchSquad(matchId);
+        res.status(200).json(squad);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.put(
+    '/matches/:id/squad',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) throw new AppError(400, 'Match id is required');
+        const input = updateMatchSquadSchema.parse(req.body);
+        const squad = await updateMatchSquad(matchId, input);
+        res.status(200).json(squad);
       } catch (error) {
         next(error);
       }

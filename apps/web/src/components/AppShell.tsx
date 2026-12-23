@@ -73,19 +73,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </Link>
               );
             })}
-
-            {user?.role === 'ADMIN' && (
-              <Link
-                href="/admin"
-                className={`transition-colors ${
-                  isAdminPage
-                    ? 'font-semibold text-warning'
-                    : 'text-warning/80 hover:text-warning'
-                }`}
-              >
-                Admin Ops
-              </Link>
-            )}
           </nav>
 
           <div className="flex items-center gap-2">
@@ -154,16 +141,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           <span>Match Centre</span>
         </Link>
         <Link
-          href={user?.role === 'ADMIN' ? '/admin' : user ? '/matches/demo' : '/login'}
-          className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold ${
-            isAdminPage ? 'text-light-warning' : 'text-light-on-surface-muted'
-          }`}
+          href={user ? '/matches/demo?tab=predictions' : '/login'}
+          className="flex flex-col items-center justify-center gap-1 text-[11px] font-semibold text-light-on-surface-muted"
         >
-          <StitchIcon
-            name={user?.role === 'ADMIN' ? 'admin_panel_settings' : 'bolt'}
-            className="h-5 w-5"
-          />
-          <span>{user?.role === 'ADMIN' ? 'Admin' : user ? user.name : 'Sign in'}</span>
+          <StitchIcon name="bolt" className="h-5 w-5" />
+          <span>{user ? 'Predictions' : 'Sign in'}</span>
         </Link>
       </nav>
     </div>

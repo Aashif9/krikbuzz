@@ -31,27 +31,82 @@ export interface AuthResponse {
 
 export type MatchStatus = 'UPCOMING' | 'LIVE' | 'COMPLETED';
 
+export type InningsStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED';
+
+export type MatchResultType = 'WIN' | 'TIE' | 'NO_RESULT';
+
 export type MatchFormat = 'T20' | 'ODI' | 'TEST';
 
 export type TossDecision = 'BAT' | 'BOWL';
 
-export type ExtraType = 'WIDE' | 'NO_BALL';
+export type ExtraType = 'WIDE' | 'NO_BALL' | 'BYE' | 'LEG_BYE';
+
+export type PlayerRole =
+  | 'BATTER'
+  | 'BOWLER'
+  | 'ALL_ROUNDER'
+  | 'WICKET_KEEPER';
+
+export interface TeamDto {
+  id: string;
+  name: string;
+  shortName: string;
+  country: string;
+  logoUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlayerDto {
+  id: string;
+  teamId: string;
+  fullName: string;
+  shortName: string | null;
+  role: PlayerRole;
+  battingStyle: string | null;
+  bowlingStyle: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MatchPlayerDto {
+  id: string;
+  matchId: string;
+  playerId: string;
+  teamId: string;
+  isPlaying: boolean;
+  isCaptain: boolean;
+  isWicketKeeper: boolean;
+  battingOrder: number | null;
+  player: PlayerDto;
+}
 
 export interface MatchInningsDto {
   id: string;
   matchId: string;
   inningsNumber: number;
+  status: InningsStatus;
   runs: number;
   wickets: number;
   legalBalls: number;
   overs: string;
   runRate: number;
+  strikerId: string | null;
+  nonStrikerId: string | null;
+  bowlerId: string | null;
+  strikerName: string | null;
+  nonStrikerName: string | null;
+  bowlerName: string | null;
 }
 
 export interface MatchDto {
   id: string;
   team1: string;
   team2: string;
+  team1Id: string | null;
+  team2Id: string | null;
+  team1LogoUrl: string | null;
+  team2LogoUrl: string | null;
   format: MatchFormat;
   venue: string | null;
   scheduledAt: string | null;
@@ -61,6 +116,9 @@ export interface MatchDto {
   currentInnings: number;
   tossWinner: string | null;
   tossDecision: TossDecision | null;
+  resultType: MatchResultType | null;
+  winnerTeam: string | null;
+  resultText: string | null;
   isSimulated: boolean;
   createdAt: string;
   updatedAt: string;
@@ -116,7 +174,239 @@ export interface BallDto {
   extras: number;
   extraType: ExtraType | null;
   wicket: boolean;
+  strikerId: string | null;
+  nonStrikerId: string | null;
+  bowlerId: string | null;
+  dismissedPlayerId: string | null;
+  fielderId: string | null;
+  strikerName: string | null;
+  nonStrikerName: string | null;
+  bowlerName: string | null;
+  dismissalType: string | null;
   createdAt: string;
+}
+
+export interface RecordManualBallRequest {
+  runs: number;
+  extras?: number;
+  extraType?: ExtraType | null;
+  wicket?: boolean;
+  dismissalType?: string | null;
+  strikerId?: string | null;
+  nonStrikerId?: string | null;
+  bowlerId?: string | null;
+  dismissedPlayerId?: string | null;
+  fielderId?: string | null;
+  nextBatterId?: string | null;
+  strikerName?: string | null;
+  nonStrikerName?: string | null;
+  bowlerName?: string | null;
+  nextBatterName?: string | null;
+  clientRequestId?: string;
+}
+
+export interface CorrectLastBallRequest {
+  reason: string;
+  confirmed: boolean;
+  replacement: RecordManualBallRequest;
+}
+
+export interface CorrectLastBallResponse {
+  undoneSeq: number;
+  ball: BallDto;
+  match: MatchDto;
+  innings: MatchInningsDto;
+}
+
+export interface UpdateMatchTossRequest {
+  tossWinner: string;
+  tossDecision: TossDecision;
+}
+
+export interface CompleteMatchRequest {
+  force?: boolean;
+  resultType?: MatchResultType;
+  winnerTeam?: string | null;
+  resultText?: string | null;
+}
+
+export interface MatchAuditLogDto {
+  id: string;
+  matchId: string;
+  adminId: string | null;
+  action: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface AdminDashboardResponse {
+  counts: {
+    totalMatches: number;
+    upcomingMatches: number;
+    liveMatches: number;
+    completedMatches: number;
+    totalTeams: number;
+    totalPlayers: number;
+  };
+  recentMatches: MatchDto[];
+}
+
+export interface RecordManualBallResponse {
+  ball: BallDto;
+  match: MatchDto;
+  innings: MatchInningsDto;
+}
+
+export interface UndoLastBallResponse {
+  undoneSeq: number;
+  match: MatchDto;
+}
+
+export interface SetActivePlayersRequest {
+  strikerId?: string | null;
+  nonStrikerId?: string | null;
+  bowlerId?: string | null;
+  strikerName?: string | null;
+  nonStrikerName?: string | null;
+  bowlerName?: string | null;
+}
+
+export interface CreateTeamRequest {
+  name: string;
+  shortName: string;
+  country: string;
+  logoUrl?: string | null;
+}
+
+export interface UpdateTeamRequest {
+  name?: string;
+  shortName?: string;
+  country?: string;
+  logoUrl?: string | null;
+}
+
+export interface TeamResponse {
+  team: TeamDto;
+}
+
+export interface TeamsResponse {
+  teams: TeamDto[];
+}
+
+export interface CreatePlayerRequest {
+  fullName: string;
+  shortName?: string | null;
+  role: PlayerRole;
+  battingStyle?: string | null;
+  bowlingStyle?: string | null;
+}
+
+export interface UpdatePlayerRequest {
+  fullName?: string;
+  shortName?: string | null;
+  role?: PlayerRole;
+  battingStyle?: string | null;
+  bowlingStyle?: string | null;
+}
+
+export interface PlayerResponse {
+  player: PlayerDto;
+}
+
+export interface PlayersResponse {
+  players: PlayerDto[];
+}
+
+export interface AssignMatchTeamsRequest {
+  team1Id: string;
+  team2Id: string;
+}
+
+export interface MatchSquadEntryInput {
+  playerId: string;
+  teamId: string;
+  isPlaying: boolean;
+  isCaptain?: boolean;
+  isWicketKeeper?: boolean;
+  battingOrder?: number | null;
+}
+
+export interface UpdateMatchSquadRequest {
+  players: MatchSquadEntryInput[];
+}
+
+export interface MatchSquadResponse {
+  match: MatchDto;
+  team1Players: MatchPlayerDto[];
+  team2Players: MatchPlayerDto[];
+}
+
+export interface BattingScorecardRowDto {
+  playerId: string;
+  playerName: string;
+  runs: number;
+  balls: number;
+  fours: number;
+  sixes: number;
+  strikeRate: number;
+  isOut: boolean;
+  dismissalText: string;
+  isStriker: boolean;
+  isNonStriker: boolean;
+}
+
+export interface BowlingScorecardRowDto {
+  playerId: string;
+  playerName: string;
+  legalBalls: number;
+  overs: string;
+  maidens: number;
+  runsConceded: number;
+  wickets: number;
+  economy: number;
+  wides: number;
+  noBalls: number;
+  isCurrentBowler: boolean;
+}
+
+export interface FallOfWicketDto {
+  wicketNumber: number;
+  score: number;
+  over: string;
+  playerId: string | null;
+  playerName: string;
+}
+
+export interface ScorecardInningsDto {
+  inningsNumber: number;
+  battingTeam: string;
+  bowlingTeam: string;
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+  overs: string;
+  runRate: number;
+  extras: {
+    total: number;
+    wides: number;
+    noBalls: number;
+    byes: number;
+    legByes: number;
+  };
+  batting: BattingScorecardRowDto[];
+  bowling: BowlingScorecardRowDto[];
+  fallOfWickets: FallOfWicketDto[];
+  strikerId: string | null;
+  nonStrikerId: string | null;
+  bowlerId: string | null;
+  yetToBat: Array<{ playerId: string; playerName: string }>;
+}
+
+export interface MatchScorecardResponse {
+  match: MatchDto;
+  team1: TeamDto | null;
+  team2: TeamDto | null;
+  innings: ScorecardInningsDto[];
 }
 
 export interface MatchesResponse {
@@ -191,7 +481,25 @@ export interface WsChatEvent {
   message: ChatMessageDto;
 }
 
-export type WsMatchEvent = WsBallEvent | WsChatEvent | WsCommentaryEvent;
+export interface WsBallUndoneEvent {
+  type: 'ball_undone';
+  matchId: string;
+  undoneSeq: number;
+  match: MatchDto;
+}
+
+export interface WsMatchStateEvent {
+  type: 'match_state';
+  matchId: string;
+  match: MatchDto;
+}
+
+export type WsMatchEvent =
+  | WsBallEvent
+  | WsBallUndoneEvent
+  | WsMatchStateEvent
+  | WsChatEvent
+  | WsCommentaryEvent;
 
 export type CommentarySource = 'GEMINI' | 'FALLBACK';
 

@@ -237,6 +237,7 @@ describe('Cricket Match Engine & Simulator', () => {
           team2: 'Team B',
           status: MatchStatus.LIVE,
           currentInnings: 1,
+          isSimulated: true,
           innings: { create: { inningsNumber: 1 } },
         },
       });

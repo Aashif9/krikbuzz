@@ -4,6 +4,7 @@ import type {
   LeaderboardResponse,
   MatchBallsResponse,
   MatchCommentaryResponse,
+  MatchScorecardResponse,
   MatchesResponse,
   SubmitPredictionRequest,
   SubmitPredictionResponse,
@@ -12,6 +13,14 @@ import { apiRequest } from './apiClient';
 
 export async function fetchMatches(): Promise<MatchesResponse> {
   return apiRequest<MatchesResponse>('/api/matches');
+}
+
+export async function fetchMatchScorecard(
+  matchId: string,
+): Promise<MatchScorecardResponse> {
+  return apiRequest<MatchScorecardResponse>(
+    `/api/matches/${encodeURIComponent(matchId)}/scorecard`,
+  );
 }
 
 export async function fetchMatchBalls(

@@ -1,23 +1,43 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import type { SimulatorStatusResponse } from '@krikbuzz/types';
+import type {
+  AdminDashboardResponse,
+  SimulatorStatusResponse,
+} from '@krikbuzz/types';
 import { AdminMatchesManager } from '@/components/AdminMatchesManager';
+import { AdminTeamsManager } from '@/components/AdminTeamsManager';
 import { useAuth } from '@/hooks/useAuth';
 import {
+  fetchAdminDashboard,
   fetchSimulatorStatus,
   startSimulator,
   stopSimulator,
 } from '@/services/admin';
 import { ApiError } from '@/services/apiClient';
 
+type AdminSection = 'overview' | 'matches' | 'teams' | 'simulator';
+
 export default function AdminPage() {
   const { user, loading: authLoading } = useAuth();
+  const [activeSection, setActiveSection] = useState<AdminSection>('overview');
+  const [dashboard, setDashboard] = useState<AdminDashboardResponse | null>(
+    null,
+  );
   const [status, setStatus] = useState<SimulatorStatusResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [acting, setActing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadAdminOverview = useCallback(async () => {
+    const [simRes, dashRes] = await Promise.all([
+      fetchSimulatorStatus(),
+      fetchAdminDashboard(),
+    ]);
+    setStatus(simRes);
+    setDashboard(dashRes);
+  }, []);
 
   useEffect(() => {
     if (authLoading) {
@@ -29,18 +49,13 @@ export default function AdminPage() {
     }
 
     let active = true;
-    fetchSimulatorStatus()
-      .then((res) => {
-        if (active) {
-          setStatus(res);
-        }
-      })
+    loadAdminOverview()
       .catch((err) => {
         if (active) {
           setErrorMsg(
             err instanceof ApiError
               ? err.message
-              : 'Failed to load simulator status.',
+              : 'Failed to load admin control room.',
           );
         }
       })
@@ -53,7 +68,7 @@ export default function AdminPage() {
     return () => {
       active = false;
     };
-  }, [authLoading, user]);
+  }, [authLoading, user, loadAdminOverview]);
 
   async function handleToggle(action: 'start' | 'stop') {
     setActing(true);
@@ -73,8 +88,9 @@ export default function AdminPage() {
 
   if (authLoading || loading) {
     return (
-      <main className="mx-auto max-w-5xl px-4 py-8 lg:px-8">
-        <div className="h-44 animate-pulse rounded-md border border-light-outline bg-light-surface-card" />
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-4">
+        <div className="h-32 animate-pulse rounded-md border border-light-outline bg-light-surface-card" />
+        <div className="h-64 animate-pulse rounded-md border border-light-outline bg-light-surface-card" />
       </main>
     );
   }
@@ -100,68 +116,205 @@ export default function AdminPage() {
     );
   }
 
+  const counts = dashboard?.counts;
+
   return (
-    <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 lg:px-8">
-      <div className="rounded-md border border-light-outline bg-light-surface-card p-6 shadow-sm sm:p-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-light-outline pb-4">
+    <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+      {/* Control Room Header & Section Tabs */}
+      <section className="rounded-md border border-light-outline bg-surface text-on-surface p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-outline">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-light-warning">
-              Match Operations Console
+            <p className="text-xs font-bold uppercase tracking-wider text-secondary">
+              Krikbuzz Live • Control Room
             </p>
-            <h1 className="mt-1 font-display text-2xl font-bold text-light-on-surface">
-              Demo Match Simulator
+            <h1 className="mt-1 font-display text-2xl font-extrabold">
+              Admin Operations
             </h1>
           </div>
 
-          <span
-            className={`rounded px-3 py-1 font-mono text-xs font-bold uppercase ${
-              status?.running
-                ? 'bg-light-primary-container text-light-on-primary-container'
-                : 'bg-light-surface-elevated text-light-on-surface-muted'
-            }`}
-          >
-            {status?.running ? 'ENGINE: RUNNING' : 'ENGINE: STOPPED'}
-          </span>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                { id: 'overview', label: 'Overview' },
+                { id: 'matches', label: 'Matches & Scoring' },
+                { id: 'teams', label: 'Teams & Players' },
+                { id: 'simulator', label: 'Demo Simulator' },
+              ] as Array<{ id: AdminSection; label: string }>
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveSection(tab.id)}
+                className={`rounded px-3.5 py-2 text-xs font-bold transition ${
+                  activeSection === tab.id
+                    ? 'bg-primary text-on-primary'
+                    : 'border border-outline text-on-surface-muted hover:text-on-surface'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <p className="mt-4 text-sm text-light-on-surface-muted">
-          Target Match ID:{' '}
-          <code className="rounded bg-light-surface-elevated px-2 py-0.5 font-mono text-xs font-semibold text-light-on-surface">
-            {status?.matchId ?? 'demo'}
-          </code>
+        {/* KPI Overview Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-4">
+          {[
+            { label: 'Total Matches', value: counts?.totalMatches ?? 0 },
+            { label: 'Upcoming', value: counts?.upcomingMatches ?? 0 },
+            { label: 'Live', value: counts?.liveMatches ?? 0 },
+            { label: 'Completed', value: counts?.completedMatches ?? 0 },
+            { label: 'Teams', value: counts?.totalTeams ?? 0 },
+            { label: 'Players', value: counts?.totalPlayers ?? 0 },
+          ].map((stat) => (
+            <div
+              key={stat.label}
+              className="rounded border border-outline bg-surface-secondary px-3.5 py-2.5"
+            >
+              <div className="text-[11px] font-semibold uppercase text-on-surface-muted">
+                {stat.label}
+              </div>
+              <div className="mt-1 font-mono text-xl font-bold text-on-surface tabular-nums">
+                {stat.value}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {errorMsg && (
+        <p
+          role="alert"
+          className="rounded bg-light-error-container px-3 py-2 text-xs font-semibold text-light-on-error-container"
+        >
+          {errorMsg}
         </p>
+      )}
 
-        <div className="mt-6 flex flex-wrap gap-3">
-          <button
-            type="button"
-            disabled={acting || status?.running === true}
-            onClick={() => void handleToggle('start')}
-            className="rounded bg-light-primary px-5 py-2.5 text-sm font-bold text-light-on-primary transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {acting ? 'Working...' : 'Start Simulator'}
-          </button>
+      {activeSection === 'overview' && (
+        <div className="space-y-6">
+          <section className="rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm sm:p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-light-outline pb-3">
+              <h2 className="font-display text-lg font-bold text-light-on-surface">
+                Recently Updated Matches
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActiveSection('matches')}
+                className="text-xs font-semibold text-light-secondary hover:underline"
+              >
+                Manage All Matches →
+              </button>
+            </div>
 
-          <button
-            type="button"
-            disabled={acting || status?.running === false}
-            onClick={() => void handleToggle('stop')}
-            className="rounded border border-light-error bg-light-error-container px-5 py-2.5 text-sm font-bold text-light-on-error-container transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {acting ? 'Working...' : 'Stop Simulator'}
-          </button>
+            {!dashboard || dashboard.recentMatches.length === 0 ? (
+              <p className="text-sm text-light-on-surface-muted">
+                No matches found yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-light-outline">
+                {dashboard.recentMatches.map((m) => {
+                  const inn = m.innings.find(
+                    (i) => i.inningsNumber === m.currentInnings,
+                  );
+                  return (
+                    <div
+                      key={m.id}
+                      className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+                    >
+                      <div>
+                        <span className="font-display font-bold text-light-on-surface">
+                          {m.team1} vs {m.team2}
+                        </span>
+                        <span className="ml-2 rounded border border-light-outline px-1.5 py-0.5 font-mono text-[11px] text-light-on-surface-muted">
+                          {m.format} • {m.status}
+                        </span>
+                        <div className="text-xs text-light-on-surface-muted mt-0.5">
+                          {m.venue ?? 'Venue TBD'}
+                          {m.tournamentName ? ` • ${m.tournamentName}` : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        {inn && (
+                          <span className="font-mono text-xs font-bold text-light-primary tabular-nums">
+                            {inn.runs}/{inn.wickets} ({inn.overs})
+                          </span>
+                        )}
+                        <Link
+                          href={`/matches/${encodeURIComponent(m.id)}`}
+                          className="text-xs font-semibold text-light-secondary hover:underline"
+                        >
+                          Match Centre
+                        </Link>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <AdminMatchesManager onDataChanged={() => void loadAdminOverview()} />
         </div>
+      )}
 
-        {errorMsg && (
-          <p
-            role="alert"
-            className="mt-4 rounded bg-light-error-container px-3 py-2 text-xs font-semibold text-light-on-error-container"
-          >
-            {errorMsg}
+      {activeSection === 'matches' && (
+        <AdminMatchesManager onDataChanged={() => void loadAdminOverview()} />
+      )}
+
+      {activeSection === 'teams' && <AdminTeamsManager />}
+
+      {activeSection === 'simulator' && (
+        <div className="rounded-md border border-light-outline bg-light-surface-card p-6 shadow-sm sm:p-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-light-outline pb-4">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-light-warning">
+                Automated Demo Engine
+              </p>
+              <h2 className="mt-1 font-display text-2xl font-bold text-light-on-surface">
+                Demo Match Simulator
+              </h2>
+            </div>
+
+            <span
+              className={`rounded px-3 py-1 font-mono text-xs font-bold uppercase ${
+                status?.running
+                  ? 'bg-light-primary-container text-light-on-primary-container'
+                  : 'bg-light-surface-elevated text-light-on-surface-muted'
+              }`}
+            >
+              {status?.running ? 'ENGINE: RUNNING' : 'ENGINE: STOPPED'}
+            </span>
+          </div>
+
+          <p className="mt-4 text-sm text-light-on-surface-muted">
+            Target Match ID:{' '}
+            <code className="rounded bg-light-surface-elevated px-2 py-0.5 font-mono text-xs font-semibold text-light-on-surface">
+              {status?.matchId ?? 'demo'}
+            </code>
           </p>
-        )}
-      </div>
 
-      <AdminMatchesManager />
+          <div className="mt-6 flex flex-wrap gap-3">
+            <button
+              type="button"
+              disabled={acting || status?.running === true}
+              onClick={() => void handleToggle('start')}
+              className="rounded bg-light-primary px-5 py-2.5 text-sm font-bold text-light-on-primary transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {acting ? 'Working...' : 'Start Simulator'}
+            </button>
+
+            <button
+              type="button"
+              disabled={acting || status?.running === false}
+              onClick={() => void handleToggle('stop')}
+              className="rounded border border-light-error bg-light-error-container px-5 py-2.5 text-sm font-bold text-light-on-error-container transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {acting ? 'Working...' : 'Stop Simulator'}
+            </button>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

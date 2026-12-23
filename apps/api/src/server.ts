@@ -23,6 +23,8 @@ const app = createApp({
     publisher,
   },
   simulator,
+  publisher,
+  commentaryService,
 });
 
 const server = http.createServer(app);
