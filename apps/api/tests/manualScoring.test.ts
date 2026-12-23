@@ -9,6 +9,7 @@ import type { AiProvider } from '../src/services/aiProvider.service';
 import { CommentaryService } from '../src/services/commentary.service';
 import { InMemoryBallEventPublisher } from '../src/services/eventPublisher.service';
 import { MatchSimulator } from '../src/services/matchSimulator.service';
+import { OutboxWorker } from '../src/services/outboxWorker.service';
 
 const TEST_PASSWORD = 'StrongPassword123!';
 
@@ -18,6 +19,7 @@ describe('Manual Live Scoring & Undo (Phase B)', () => {
   });
 
   beforeEach(async () => {
+    await prisma.outboxEvent.deleteMany();
     await prisma.ballCommentary.deleteMany();
     await prisma.ball.deleteMany();
     await prisma.innings.deleteMany();
@@ -26,6 +28,7 @@ describe('Manual Live Scoring & Undo (Phase B)', () => {
   });
 
   afterAll(async () => {
+    await prisma.outboxEvent.deleteMany();
     await prisma.ballCommentary.deleteMany();
     await prisma.ball.deleteMany();
     await prisma.innings.deleteMany();
@@ -105,6 +108,7 @@ describe('Manual Live Scoring & Undo (Phase B)', () => {
 
   it('tracks striker rotation, bowler changes, extras, wickets, AI commentary, WebSocket events, and undo', async () => {
     const publisher = new InMemoryBallEventPublisher();
+    const outboxWorker = new OutboxWorker({ publisher, pollIntervalMs: 25 });
     const publishedEvents: WsMatchEvent[] = [];
     const unsubscribe = await publisher.subscribe((_matchId, event) => {
       publishedEvents.push(event);
@@ -236,8 +240,11 @@ describe('Manual Live Scoring & Undo (Phase B)', () => {
       expect(b7.body.innings.nonStrikerName).toBe('V. Kohli');
       expect(b7.body.innings.bowlerName).toBeNull();
 
-      // Wait briefly for async commentary to persist
+      // Wait briefly for async commentary to persist and drain outbox events
       await new Promise((resolve) => setTimeout(resolve, 100));
+      while ((await outboxWorker.processPendingBatch()) > 0) {
+        // Drain all queued outbox events for this match
+      }
       const commCount = await prisma.ballCommentary.count({ where: { matchId } });
       expect(commCount).toBeGreaterThan(0);
 
@@ -256,6 +263,10 @@ describe('Manual Live Scoring & Undo (Phase B)', () => {
         nonStrikerName: 'R. Sharma',
         bowlerName: 'T. Boult',
       });
+
+      while ((await outboxWorker.processPendingBatch()) > 0) {
+        // Drain the BALL_UNDONE outbox event
+      }
 
       expect(publishedEvents.some((e) => e.type === 'ball')).toBe(true);
       expect(

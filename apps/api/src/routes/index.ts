@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { CommentaryService } from '../services/commentary.service';
 import type { BallEventPublisher } from '../services/eventPublisher.service';
 import type { MatchSimulator } from '../services/matchSimulator.service';
+import type { OutboxWorker } from '../services/outboxWorker.service';
 import { createAdminRouter } from './admin.routes';
 import { authRouter } from './auth.routes';
 import { healthRouter } from './health.routes';
@@ -11,6 +12,7 @@ export interface ApiRouterOptions extends MatchesRouterOptions {
   simulator?: MatchSimulator;
   publisher?: BallEventPublisher;
   commentaryService?: CommentaryService;
+  outboxWorker?: OutboxWorker;
 }
 
 export function createApiRouter(options: ApiRouterOptions = {}): Router {
@@ -25,6 +27,7 @@ export function createApiRouter(options: ApiRouterOptions = {}): Router {
       simulator: options.simulator,
       publisher: options.publisher,
       commentaryService: options.commentaryService,
+      outboxWorker: options.outboxWorker,
     }),
   );
 

@@ -1093,16 +1093,6 @@ export async function recordManualBall(
 
   setCachedBallResponse(matchId, input.clientRequestId, result);
 
-  if (deps.publisher) {
-    await deps.publisher.publish(matchId, {
-      type: 'ball',
-      seq: result.ball.seq,
-      matchId,
-      ball: result.ball,
-      match: result.match,
-    });
-  }
-
   if (deps.commentaryService) {
     void deps.commentaryService
       .generateAndPublishForBall(matchId, result.ball)
@@ -1116,28 +1106,22 @@ export async function recordManualBall(
 
 export async function undoManualBall(
   matchId: string,
-  deps: ManualScoringDependencies = {},
+  _deps: ManualScoringDependencies = {},
   adminId?: string,
 ): Promise<UndoLastBallResponse> {
-  const result = await undoLastDelivery(matchId);
+  const result = await prisma.$transaction(async (tx) => {
+    const undone = await undoLastDelivery(matchId, { tx });
 
-  await prisma.matchAuditLog.create({
-    data: {
+    await writeAuditLog(
+      tx,
       matchId,
-      adminId: adminId ?? null,
-      action: 'UNDO_BALL',
-      details: `Undid delivery #${result.undoneSeq}`,
-    },
+      adminId,
+      'UNDO_BALL',
+      `Undid delivery #${undone.undoneSeq}`,
+    );
+
+    return undone;
   });
-
-  if (deps.publisher) {
-    await deps.publisher.publish(matchId, {
-      type: 'ball_undone',
-      matchId,
-      undoneSeq: result.undoneSeq,
-      match: result.match,
-    });
-  }
 
   return result;
 }
@@ -1148,34 +1132,98 @@ export async function correctLastBall(
   deps: ManualScoringDependencies = {},
   adminId?: string,
 ): Promise<CorrectLastBallResponse> {
-  const undone = await undoLastDelivery(matchId);
-
-  if (deps.publisher) {
-    await deps.publisher.publish(matchId, {
-      type: 'ball_undone',
-      matchId,
-      undoneSeq: undone.undoneSeq,
-      match: undone.match,
-    });
-  }
-
-  const recorded = await recordManualBall(matchId, input.replacement, deps);
-
-  await prisma.matchAuditLog.create({
-    data: {
-      matchId,
-      adminId: adminId ?? null,
-      action: 'CORRECT_BALL',
-      details: `Corrected delivery #${undone.undoneSeq} -> #${recorded.ball.seq}: ${input.reason}`,
-    },
+  const rep = input.replacement;
+  const match = await prisma.match.findUnique({
+    where: { id: matchId },
+    select: { id: true, status: true, isSimulated: true, currentInnings: true },
   });
 
-  return {
-    undoneSeq: undone.undoneSeq,
-    ball: recorded.ball,
-    match: recorded.match,
-    innings: recorded.innings,
-  };
+  if (!match) {
+    throw new AppError(404, 'Match not found');
+  }
+  if (match.isSimulated) {
+    throw new AppError(409, 'Simulated matches cannot be corrected manually');
+  }
+
+  const playerNames = await resolveAndValidatePlayerSelections(
+    matchId,
+    match.currentInnings,
+    {
+      strikerId: rep.strikerId,
+      nonStrikerId: rep.nonStrikerId,
+      bowlerId: rep.bowlerId,
+      dismissedPlayerId: rep.dismissedPlayerId,
+      fielderId: rep.fielderId,
+      nextBatterId: rep.nextBatterId,
+    },
+  );
+
+  const corrected = await prisma.$transaction(async (tx) => {
+    const undone = await undoLastDelivery(matchId, { tx });
+
+    const recorded = await recordDelivery(
+      matchId,
+      {
+        runs: rep.runs,
+        extras: rep.extras ?? 0,
+        extraType: (rep.extraType ?? null) as ExtraType | null,
+        wicket: rep.wicket ?? false,
+        dismissalType: rep.dismissalType ?? null,
+        strikerId: rep.strikerId,
+        nonStrikerId: rep.nonStrikerId,
+        bowlerId: rep.bowlerId,
+        dismissedPlayerId: rep.dismissedPlayerId,
+        fielderId: rep.fielderId,
+        nextBatterId: rep.nextBatterId,
+        strikerName:
+          rep.strikerId && playerNames.has(rep.strikerId)
+            ? playerNames.get(rep.strikerId)!
+            : rep.strikerName,
+        nonStrikerName:
+          rep.nonStrikerId && playerNames.has(rep.nonStrikerId)
+            ? playerNames.get(rep.nonStrikerId)!
+            : rep.nonStrikerName,
+        bowlerName:
+          rep.bowlerId && playerNames.has(rep.bowlerId)
+            ? playerNames.get(rep.bowlerId)!
+            : rep.bowlerName,
+        nextBatterName:
+          rep.nextBatterId && playerNames.has(rep.nextBatterId)
+            ? playerNames.get(rep.nextBatterId)!
+            : rep.nextBatterName,
+      },
+      { tx, outboxEventType: 'BALL_CORRECTED' },
+    );
+
+    if (!recorded) {
+      throw new AppError(409, 'Match is no longer LIVE');
+    }
+
+    await writeAuditLog(
+      tx,
+      matchId,
+      adminId,
+      'CORRECT_BALL',
+      `Corrected delivery #${undone.undoneSeq} -> #${recorded.ball.seq}: ${input.reason}`,
+    );
+
+    return {
+      undoneSeq: undone.undoneSeq,
+      ball: recorded.ball,
+      match: recorded.match,
+      innings: recorded.innings,
+    };
+  });
+
+  if (deps.commentaryService) {
+    void deps.commentaryService
+      .generateAndPublishForBall(matchId, corrected.ball)
+      .catch((error) => {
+        console.error('Corrected ball commentary generation failed:', error);
+      });
+  }
+
+  return corrected;
 }
 
 export async function getMatchAuditLogs(

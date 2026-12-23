@@ -151,11 +151,10 @@ export function ScorecardPanel({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setSelectedInningsNum(inn.inningsNumber)}
-                  className={`px-3 py-1.5 rounded text-label-md transition-colors ${
-                    active
-                      ? 'bg-light-primary-container text-light-on-primary-container font-semibold'
-                      : 'text-light-on-surface-muted hover:text-light-on-surface'
-                  }`}
+                  className={`px-3 py-1.5 rounded text-label-md transition-colors ${active
+                    ? 'bg-light-primary-container text-light-on-primary-container font-semibold'
+                    : 'text-light-on-surface-muted hover:text-light-on-surface'
+                    }`}
                 >
                   {formatInningsTab(inn)}
                 </button>
@@ -318,11 +317,10 @@ export function ScorecardPanel({
                               {batter.isStriker ? '*' : ''}
                             </div>
                             <div
-                              className={`text-label-sm mt-0.5 ${
-                                batter.isOut
-                                  ? 'text-light-on-surface-muted'
-                                  : 'text-light-primary font-medium'
-                              }`}
+                              className={`text-label-sm mt-0.5 ${batter.isOut
+                                ? 'text-light-on-surface-muted'
+                                : 'text-light-primary font-medium'
+                                }`}
                             >
                               {batter.dismissalText}
                             </div>
@@ -532,11 +530,10 @@ export function ScorecardPanel({
                           {row.runs}
                         </td>
                         <td
-                          className={`py-2.5 px-2 text-right font-mono ${
-                            row.wickets > 0
-                              ? 'font-semibold text-light-error'
-                              : ''
-                          }`}
+                          className={`py-2.5 px-2 text-right font-mono ${row.wickets > 0
+                            ? 'font-semibold text-light-error'
+                            : ''
+                            }`}
                         >
                           {row.wickets}
                         </td>

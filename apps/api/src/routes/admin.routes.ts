@@ -53,10 +53,15 @@ import {
   updateTeam,
 } from '../services/teamPlayer.service';
 import type { MatchSimulator } from '../services/matchSimulator.service';
+import {
+  getOutboxDiagnostics,
+  type OutboxWorker,
+} from '../services/outboxWorker.service';
 import { AppError } from '../utils/errors';
 
 export interface AdminRouterOptions extends ManualScoringDependencies {
   simulator?: MatchSimulator;
+  outboxWorker?: OutboxWorker;
 }
 
 export function createAdminRouter(
@@ -67,7 +72,7 @@ export function createAdminRouter(
       ? { simulator: options }
       : (options as AdminRouterOptions);
 
-  const { simulator, publisher, commentaryService } = resolved;
+  const { simulator, publisher, commentaryService, outboxWorker } = resolved;
   const router = Router();
 
   router.use(authenticate, authorize('ADMIN'));
@@ -565,6 +570,18 @@ export function createAdminRouter(
         const input = updateMatchSquadSchema.parse(req.body);
         const squad = await updateMatchSquad(matchId, input);
         res.status(200).json(squad);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/outbox/diagnostics',
+    async (_req: Request, res: Response, next: NextFunction) => {
+      try {
+        const diagnostics = await getOutboxDiagnostics(outboxWorker);
+        res.status(200).json(diagnostics);
       } catch (error) {
         next(error);
       }

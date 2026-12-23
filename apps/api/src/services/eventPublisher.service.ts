@@ -69,10 +69,14 @@ export class RedisBallEventPublisher implements BallEventPublisher {
       try {
         const parsed = JSON.parse(message) as WsMatchEvent;
         const isBall = parsed.type === 'ball' && typeof parsed.seq === 'number';
+        const isBallUndone =
+          parsed.type === 'ball_undone' && typeof parsed.undoneSeq === 'number';
+        const isMatchState =
+          parsed.type === 'match_state' && typeof parsed.match === 'object';
         const isChat = parsed.type === 'chat' && typeof parsed.message === 'object';
         const isCommentary =
           parsed.type === 'commentary' && typeof parsed.commentary === 'object';
-        if (isBall || isChat || isCommentary) {
+        if (isBall || isBallUndone || isMatchState || isChat || isCommentary) {
           const matchId =
             parsed.matchId || channel.slice(CHANNEL_PREFIX.length, -CHANNEL_SUFFIX.length);
           handler(matchId, parsed);

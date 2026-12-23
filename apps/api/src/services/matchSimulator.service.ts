@@ -5,6 +5,10 @@ import { ExtraType, MatchFormat, MatchStatus, Prisma } from '@prisma/client';
 import { env } from '../config/env';
 import { prisma } from '../config/prisma';
 import {
+  ensureDemoSquads,
+  resolveSimulatedPlayerOutcome,
+} from './demoSquad.service';
+import {
   recordDelivery,
   type DeliveryOutcome,
   type RecordedDeliveryResult,
@@ -62,6 +66,9 @@ export async function ensureDemoMatch(): Promise<void> {
   });
 
   if (existing) {
+    if (!existing.team1Id || !existing.team2Id) {
+      await ensureDemoSquads(DEMO_MATCH_ID);
+    }
     return;
   }
 
@@ -84,6 +91,7 @@ export async function ensureDemoMatch(): Promise<void> {
         },
       },
     });
+    await ensureDemoSquads(DEMO_MATCH_ID);
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -287,7 +295,11 @@ export class MatchSimulator {
   }
 
   async tick(): Promise<RecordedDeliveryResult | null> {
-    const outcome = this.outcomeGenerator();
+    const baseOutcome = this.outcomeGenerator();
+    const outcome =
+      this.matchId === DEMO_MATCH_ID
+        ? await resolveSimulatedPlayerOutcome(this.matchId, baseOutcome)
+        : baseOutcome;
     const result = await recordDelivery(this.matchId, outcome, {
       maxOvers: this.maxOvers,
     });
@@ -300,17 +312,8 @@ export class MatchSimulator {
       return null;
     }
 
-    // Publish only after the database transaction in recordDelivery has committed.
-    if (this.publisher) {
-      await this.publisher.publish(this.matchId, {
-        type: 'ball',
-        seq: result.ball.seq,
-        matchId: this.matchId,
-        ball: result.ball,
-        match: result.match,
-      });
-    }
-
+    // Ball events are persisted atomically to outbox_events inside recordDelivery
+    // and published asynchronously by OutboxWorker.
     // Generate commentary asynchronously so AI latency or failures never block ball delivery.
     if (this.commentaryService) {
       void this.commentaryService

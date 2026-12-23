@@ -1,15 +1,18 @@
+import { randomUUID } from 'node:crypto';
 import {
   ExtraType,
   InningsStatus,
   MatchResultType,
   MatchStatus,
+  Prisma,
   type Ball,
   type Innings,
   type Match,
 } from '@prisma/client';
-import type { BallDto, MatchDto, MatchInningsDto } from '@krikbuzz/types';
+import type { BallDto, MatchDto, MatchInningsDto, WsMatchEvent } from '@krikbuzz/types';
 import { prisma } from '../config/prisma';
 import { AppError } from '../utils/errors';
+import { logger } from '../utils/logger';
 import { scorePredictionsForOver } from './prediction.service';
 
 export const DEFAULT_MAX_OVERS = 20;
@@ -35,6 +38,37 @@ export interface DeliveryOutcome {
 
 export interface RecordDeliveryOptions {
   maxOvers?: number;
+  tx?: Prisma.TransactionClient;
+  outboxEventType?: 'BALL_RECORDED' | 'BALL_CORRECTED';
+}
+
+export async function writeOutboxEvent(
+  tx: Prisma.TransactionClient,
+  aggregateId: string,
+  eventType: 'BALL_RECORDED' | 'BALL_UNDONE' | 'BALL_CORRECTED' | 'MATCH_STATE',
+  payload: WsMatchEvent,
+): Promise<string> {
+  const eventId = randomUUID();
+  const enrichedPayload = {
+    ...payload,
+    eventId,
+  };
+
+  await tx.outboxEvent.create({
+    data: {
+      id: eventId,
+      aggregateId,
+      eventType,
+      payload: enrichedPayload as unknown as Prisma.InputJsonValue,
+    },
+  });
+
+  logger.info(
+    { outboxEventId: eventId, aggregateId, eventType },
+    'outbox_event_created',
+  );
+
+  return eventId;
 }
 
 export interface RecordedDeliveryResult {
@@ -212,7 +246,7 @@ export async function recordDelivery(
   outcome: DeliveryOutcome,
   options: RecordDeliveryOptions = {},
 ): Promise<RecordedDeliveryResult | null> {
-  return prisma.$transaction(async (tx) => {
+  const runInTx = async (tx: Prisma.TransactionClient): Promise<RecordedDeliveryResult | null> => {
     // Lock the match row so concurrent writers serialize sequence numbers and innings totals.
     const lockedMatches = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM matches WHERE id = ${matchId} FOR UPDATE
@@ -462,12 +496,34 @@ export async function recordDelivery(
       orderBy: { inningsNumber: 'asc' },
     });
 
+    const ballDto = toBallDto(createdBall);
+    const matchDto = toMatchDto(updatedMatch, allInnings);
+    const inningsDto = toInningsDto(updatedInnings);
+
+    await writeOutboxEvent(
+      tx,
+      matchId,
+      options.outboxEventType ?? 'BALL_RECORDED',
+      {
+        type: 'ball',
+        seq: ballDto.seq,
+        matchId,
+        ball: ballDto,
+        match: matchDto,
+      },
+    );
+
     return {
-      ball: toBallDto(createdBall),
-      match: toMatchDto(updatedMatch, allInnings),
-      innings: toInningsDto(updatedInnings),
+      ball: ballDto,
+      match: matchDto,
+      innings: inningsDto,
     };
-  });
+  };
+
+  if (options.tx) {
+    return runInTx(options.tx);
+  }
+  return prisma.$transaction(runInTx);
 }
 
 export async function getMatchById(matchId: string): Promise<MatchDto> {
@@ -530,8 +586,9 @@ export async function getBallsSince(
 
 export async function undoLastDelivery(
   matchId: string,
+  options: { tx?: Prisma.TransactionClient } = {},
 ): Promise<{ undoneSeq: number; match: MatchDto }> {
-  return prisma.$transaction(async (tx) => {
+  const runInTx = async (tx: Prisma.TransactionClient) => {
     const lockedMatches = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT id FROM matches WHERE id = ${matchId} FOR UPDATE
     `;
@@ -644,9 +701,23 @@ export async function undoLastDelivery(
       orderBy: { inningsNumber: 'asc' },
     });
 
+    const matchDto = toMatchDto(updatedMatch, allInnings);
+
+    await writeOutboxEvent(tx, matchId, 'BALL_UNDONE', {
+      type: 'ball_undone',
+      matchId,
+      undoneSeq: latestBall.seq,
+      match: matchDto,
+    });
+
     return {
       undoneSeq: latestBall.seq,
-      match: toMatchDto(updatedMatch, allInnings),
+      match: matchDto,
     };
-  });
+  };
+
+  if (options.tx) {
+    return runInTx(options.tx);
+  }
+  return prisma.$transaction(runInTx);
 }

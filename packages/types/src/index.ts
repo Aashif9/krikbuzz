@@ -418,6 +418,7 @@ export interface MatchBallsResponse {
 }
 
 export interface WsBallEvent {
+  eventId?: string;
   type: 'ball';
   seq: number;
   matchId: string;
@@ -482,6 +483,7 @@ export interface WsChatEvent {
 }
 
 export interface WsBallUndoneEvent {
+  eventId?: string;
   type: 'ball_undone';
   matchId: string;
   undoneSeq: number;
@@ -489,9 +491,24 @@ export interface WsBallUndoneEvent {
 }
 
 export interface WsMatchStateEvent {
+  eventId?: string;
   type: 'match_state';
   matchId: string;
   match: MatchDto;
+}
+
+export interface OutboxDiagnosticsResponse {
+  pendingCount: number;
+  oldestPendingAgeMs: number | null;
+  publishedCount: number;
+  failedRetriedCount: number;
+  exhaustedCount: number;
+  worker: {
+    running: boolean;
+    lastPollAt: string | null;
+    lastPublishedAt: string | null;
+    lastError: string | null;
+  };
 }
 
 export type WsMatchEvent =

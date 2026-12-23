@@ -285,3 +285,19 @@ model MatchAuditLog {
   @@index([matchId, createdAt])
   @@map("match_audit_logs")
 }
+
+model OutboxEvent {
+  id          String    @id @default(uuid())
+  aggregateId String    @map("aggregate_id")
+  eventType   String    @map("event_type")
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at")
+  publishedAt DateTime? @map("published_at")
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+  nextRetryAt DateTime? @map("next_retry_at")
+
+  @@index([publishedAt, nextRetryAt, createdAt])
+  @@index([aggregateId, createdAt])
+  @@map("outbox_events")
+}

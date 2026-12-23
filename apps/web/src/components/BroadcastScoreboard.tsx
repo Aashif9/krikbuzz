@@ -54,13 +54,13 @@ function resolveBattingSide(match: MatchDto): {
 }
 
 const TABS: Array<{ id: MatchTabId; label: string; liveDot?: boolean }> = [
-  { id: 'overview', label: 'Overview', liveDot: true },
+  { id: 'overview', label: 'Live', liveDot: true },
   { id: 'scorecard', label: 'Scorecard' },
   { id: 'commentary', label: 'Commentary' },
   { id: 'predictions', label: 'Predictions' },
   { id: 'leaderboard', label: 'Leaderboard' },
-  { id: 'chat', label: 'Chat' },
-  { id: 'ask', label: 'Ask Match' },
+  { id: 'chat', label: 'Fan Chat' },
+  { id: 'ask', label: 'Ask AI' },
 ];
 
 export function BroadcastScoreboard({
@@ -81,58 +81,19 @@ export function BroadcastScoreboard({
   const wickets = activeInnings?.wickets ?? 0;
   const overs = activeInnings?.overs ?? '0.0';
   const runRate = activeInnings ? activeInnings.runRate.toFixed(2) : '0.00';
-  const maxLegalBalls = match.oversLimit * 6;
   const legalBalls = activeInnings?.legalBalls ?? 0;
-  const ballsLeft = Math.max(0, maxLegalBalls - legalBalls);
+  const ballsLeft = Math.max(0, match.oversLimit * 6 - legalBalls);
 
   const target = innings1 ? innings1.runs + 1 : null;
   const isChaseActive = match.currentInnings === 2 && target !== null;
   const runsNeeded = isChaseActive ? Math.max(0, target - runs) : null;
-  const requiredRunRate =
-    isChaseActive && runsNeeded !== null && ballsLeft > 0
-      ? ((runsNeeded * 6) / ballsLeft).toFixed(2)
-      : null;
 
   return (
     <section
       aria-label="Live Match Scoreboard"
       className="bg-surface text-on-surface border-b border-outline"
     >
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4">
-        {/* Match Metadata Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-outline/70 text-xs text-on-surface-muted">
-          <div className="flex flex-wrap items-center gap-2">
-            {match.tournamentName && (
-              <>
-                <span className="font-semibold text-on-surface">
-                  {match.tournamentName}
-                </span>
-                <span>•</span>
-              </>
-            )}
-            <span className="rounded border border-outline px-1.5 py-0.5 font-mono text-[11px] font-bold text-secondary">
-              {match.format}
-            </span>
-            {match.venue && (
-              <>
-                <span>•</span>
-                <span>{match.venue}</span>
-              </>
-            )}
-          </div>
-
-          {match.tossWinner && (
-            <div className="text-xs text-on-surface-muted">
-              Toss:{' '}
-              <span className="font-semibold text-on-surface">
-                {match.tossWinner}
-              </span>{' '}
-              elected to {match.tossDecision?.toLowerCase() ?? 'bat'}
-            </div>
-          )}
-        </div>
-
-        {/* Main Scoreboard Core */}
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 pb-5">
           <div className="flex items-center gap-4">
             {battingLogoUrl ? (
@@ -147,7 +108,7 @@ export function BroadcastScoreboard({
               </div>
             )}
             <div>
-              <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="flex items-center gap-2.5">
                 <h1 className="font-display font-bold text-headline-sm text-on-surface">
                   {battingTeam}
                 </h1>
@@ -172,14 +133,9 @@ export function BroadcastScoreboard({
                   {runs}/{wickets}
                 </span>
                 <span className="font-mono text-mono-md font-semibold text-on-surface-muted tabular-nums">
-                  ({overs} / {match.oversLimit} ov)
+                  ({overs} ov)
                 </span>
               </div>
-              {match.resultText && (
-                <p className="mt-1 text-sm font-semibold text-warning">
-                  {match.resultText}
-                </p>
-              )}
             </div>
           </div>
 
@@ -187,12 +143,12 @@ export function BroadcastScoreboard({
             {isChaseActive && innings1 ? (
               <div>
                 <div className="text-label-sm text-on-surface-muted uppercase">
-                  Target
+                  {match.team1} 1st Inn
                 </div>
                 <div className="font-mono text-mono-lg font-bold text-on-surface tabular-nums mt-0.5">
-                  {target}{' '}
+                  {innings1.runs}/{innings1.wickets}{' '}
                   <span className="text-mono-sm text-on-surface-muted font-normal">
-                    (1st: {innings1.runs}/{innings1.wickets})
+                    ({innings1.overs})
                   </span>
                 </div>
               </div>
@@ -219,16 +175,16 @@ export function BroadcastScoreboard({
             {isChaseActive && runsNeeded !== null ? (
               <div>
                 <div className="text-label-sm text-on-surface-muted uppercase">
-                  {requiredRunRate ? `RRR ${requiredRunRate}` : 'Chase'}
+                  Need
                 </div>
                 <div className="font-mono text-mono-lg font-bold text-warning tabular-nums mt-0.5">
                   {runsNeeded === 0 ? (
                     'Target Reached'
                   ) : (
                     <>
-                      Need {runsNeeded}{' '}
+                      {runsNeeded}{' '}
                       <span className="text-mono-sm font-medium text-on-surface-muted">
-                        in {ballsLeft}b
+                        in {ballsLeft} balls
                       </span>
                     </>
                   )}
@@ -250,9 +206,9 @@ export function BroadcastScoreboard({
           </div>
         </div>
 
-        {/* 7-Tab Sub-Navigation */}
+        {/* Sub-Navigation Tabs */}
         <div
-          className="flex items-center gap-5 sm:gap-6 border-t border-outline pt-0.5 overflow-x-auto"
+          className="flex items-center gap-6 border-t border-outline pt-0.5 overflow-x-auto"
           role="tablist"
           aria-label="Match Centre views"
         >
@@ -265,7 +221,7 @@ export function BroadcastScoreboard({
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => onTabChange(tab.id)}
-                className={`py-3 border-b-2 text-label-md flex items-center gap-1.5 shrink-0 transition-colors ${
+                className={`py-3 border-b-2 text-label-md flex items-center gap-1.5 shrink-0 transition-colors focus:outline-none ${
                   isActive
                     ? 'border-primary text-on-surface font-semibold'
                     : 'border-transparent text-on-surface-muted hover:text-on-surface'

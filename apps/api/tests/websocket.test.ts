@@ -13,6 +13,7 @@ import {
   type RedisPubSubClients,
 } from '../src/services/eventPublisher.service';
 import { MatchSimulator } from '../src/services/matchSimulator.service';
+import { OutboxWorker } from '../src/services/outboxWorker.service';
 import { MatchWebSocketHub } from '../src/services/wsHub.service';
 
 const TEST_MATCH_ID = 'test-ws-match';
@@ -111,6 +112,7 @@ describe('WebSocket Realtime Delivery & Reconnect Replay', () => {
   });
 
   beforeEach(async () => {
+    await prisma.outboxEvent.deleteMany();
     await prisma.ball.deleteMany();
     await prisma.innings.deleteMany();
     await prisma.match.deleteMany();
@@ -128,6 +130,7 @@ describe('WebSocket Realtime Delivery & Reconnect Replay', () => {
   });
 
   afterAll(async () => {
+    await prisma.outboxEvent.deleteMany();
     await prisma.ball.deleteMany();
     await prisma.innings.deleteMany();
     await prisma.match.deleteMany();
@@ -140,6 +143,11 @@ describe('WebSocket Realtime Delivery & Reconnect Replay', () => {
     const hub = new MatchWebSocketHub(server, publisher, {
       heartbeatIntervalMs: 60000,
     });
+    const outboxWorker = new OutboxWorker({
+      publisher,
+      pollIntervalMs: 25,
+    });
+    outboxWorker.start();
     const simulator = new MatchSimulator({
       matchId: TEST_MATCH_ID,
       publisher,
@@ -196,6 +204,7 @@ describe('WebSocket Realtime Delivery & Reconnect Replay', () => {
       clientBReconnected.ws.close();
     } finally {
       await simulator.stop();
+      await outboxWorker.stop();
       await hub.close();
       await publisher.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -242,6 +251,11 @@ describe('WebSocket Realtime Delivery & Reconnect Replay', () => {
     const hub2 = new MatchWebSocketHub(server2, publisher2, {
       heartbeatIntervalMs: 60000,
     });
+    const outboxWorker = new OutboxWorker({
+      publisher: publisher1,
+      pollIntervalMs: 25,
+    });
+    outboxWorker.start();
 
     const simulator1 = new MatchSimulator({
       matchId: TEST_MATCH_ID,
@@ -281,6 +295,7 @@ describe('WebSocket Realtime Delivery & Reconnect Replay', () => {
       clientOnServer2.ws.close();
     } finally {
       await simulator1.stop();
+      await outboxWorker.stop();
       await hub1.close();
       await hub2.close();
       await publisher1.close();
