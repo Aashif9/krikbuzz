@@ -174,30 +174,52 @@ class PostgresAdvisoryLockLease implements SimulatorLease {
   }
 }
 
-class RedisSimulatorLease implements SimulatorLease {
+export type SimulatorRedisClient = Pick<Redis, 'set' | 'eval' | 'quit'>;
+
+export class RedisSimulatorLease implements SimulatorLease {
   private readonly key: string;
   private readonly token = randomUUID();
-  private readonly redis: Redis;
+  private readonly redisUrl: string;
+  private readonly clientFactory: (redisUrl: string, component: string) => SimulatorRedisClient;
+  private redis: SimulatorRedisClient | null = null;
   private renewTimer: NodeJS.Timeout | null = null;
 
-  constructor(matchId: string, redisUrl: string) {
+  constructor(
+    matchId: string,
+    redisUrl: string,
+    clientFactory: (redisUrl: string, component: string) => SimulatorRedisClient = createRedisClient,
+  ) {
     this.key = `krikbuzz:sim:lease:${matchId}`;
-    this.redis = createRedisClient(redisUrl, 'RedisSimulatorLease');
+    this.redisUrl = redisUrl;
+    this.clientFactory = clientFactory;
   }
 
   async acquire(): Promise<boolean> {
-    const result = await this.redis.set(
-      this.key,
-      this.token,
-      'PX',
-      REDIS_LEASE_TTL_MS,
-      'NX',
-    );
+    if (this.redis) {
+      return true;
+    }
+
+    const client = this.clientFactory(this.redisUrl, 'RedisSimulatorLease');
+    let result: string | null = null;
+    try {
+      result = await client.set(
+        this.key,
+        this.token,
+        'PX',
+        REDIS_LEASE_TTL_MS,
+        'NX',
+      );
+    } catch (error) {
+      await client.quit().catch(() => undefined);
+      throw error;
+    }
+
     if (result !== 'OK') {
-      await this.redis.quit();
+      await client.quit().catch(() => undefined);
       return false;
     }
 
+    this.redis = client;
     this.renewTimer = setInterval(() => {
       void this.renew();
     }, REDIS_LEASE_RENEW_MS);
@@ -211,6 +233,12 @@ class RedisSimulatorLease implements SimulatorLease {
       this.renewTimer = null;
     }
 
+    const client = this.redis;
+    if (!client) {
+      return;
+    }
+    this.redis = null;
+
     const releaseScript = `
       if redis.call("get", KEYS[1]) == ARGV[1] then
         return redis.call("del", KEYS[1])
@@ -218,11 +246,16 @@ class RedisSimulatorLease implements SimulatorLease {
         return 0
       end
     `;
-    await this.redis.eval(releaseScript, 1, this.key, this.token).catch(() => undefined);
-    await this.redis.quit().catch(() => undefined);
+    await client.eval(releaseScript, 1, this.key, this.token).catch(() => undefined);
+    await client.quit().catch(() => undefined);
   }
 
   private async renew(): Promise<void> {
+    const client = this.redis;
+    if (!client) {
+      return;
+    }
+
     const renewScript = `
       if redis.call("get", KEYS[1]) == ARGV[1] then
         return redis.call("pexpire", KEYS[1], ARGV[2])
@@ -230,7 +263,7 @@ class RedisSimulatorLease implements SimulatorLease {
         return 0
       end
     `;
-    await this.redis
+    await client
       .eval(renewScript, 1, this.key, this.token, String(REDIS_LEASE_TTL_MS))
       .catch((error) => {
         console.error('RedisSimulatorLease: failed to renew lease:', error);
@@ -331,10 +364,12 @@ export class MatchSimulator {
     });
 
     if (result === null) {
+      this.running = false;
       if (this.timer) {
         clearInterval(this.timer);
         this.timer = null;
       }
+      await this.lease.release();
       return null;
     }
 

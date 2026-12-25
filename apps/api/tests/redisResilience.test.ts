@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AiWorkloadManager } from '../src/services/aiWorkloadManager.service';
+import {
+  RedisSimulatorLease,
+  type SimulatorRedisClient,
+} from '../src/services/matchSimulator.service';
 import { RedisSlidingWindowRateLimiter } from '../src/services/rateLimiter.service';
 import { AppError } from '../src/utils/errors';
 import { logger } from '../src/utils/logger';
@@ -110,5 +114,61 @@ describe('Redis Resilience & Distributed AI Workload Manager', () => {
     expect(releasedSlots).toBe(2);
 
     warnSpy.mockRestore();
+  });
+
+  it('recreates Redis client on RedisSimulatorLease after lock contention and release', async () => {
+    let lockHeldByOther = true;
+    const createdClients: Array<{
+      quitCalls: number;
+      closed: boolean;
+    }> = [];
+
+    const clientFactory = (): SimulatorRedisClient => {
+      const state = { quitCalls: 0, closed: false };
+      createdClients.push(state);
+      return {
+        set: vi.fn(async () => {
+          if (state.closed) {
+            throw new Error('Connection is closed');
+          }
+          return lockHeldByOther ? null : 'OK';
+        }),
+        eval: vi.fn(async () => {
+          if (state.closed) {
+            throw new Error('Connection is closed');
+          }
+          return 1;
+        }),
+        quit: vi.fn(async () => {
+          state.closed = true;
+          state.quitCalls += 1;
+          return 'OK' as const;
+        }),
+      } as unknown as SimulatorRedisClient;
+    };
+
+    const lease = new RedisSimulatorLease('demo', 'rediss://localhost:6379', clientFactory);
+
+    // 1. Initial acquire fails because another instance holds the lock; client is quit
+    await expect(lease.acquire()).resolves.toBe(false);
+    expect(createdClients).toHaveLength(1);
+    expect(createdClients[0]?.closed).toBe(true);
+
+    // 2. Lock becomes free; subsequent acquire creates a fresh client and succeeds
+    lockHeldByOther = false;
+    await expect(lease.acquire()).resolves.toBe(true);
+    expect(createdClients).toHaveLength(2);
+    expect(createdClients[1]?.closed).toBe(false);
+
+    // 3. Release quits the active client
+    await lease.release();
+    expect(createdClients[1]?.closed).toBe(true);
+
+    // 4. Subsequent acquire creates a third fresh client and succeeds again
+    await expect(lease.acquire()).resolves.toBe(true);
+    expect(createdClients).toHaveLength(3);
+    expect(createdClients[2]?.closed).toBe(false);
+
+    await lease.release();
   });
 });
