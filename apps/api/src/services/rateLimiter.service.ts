@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import Redis from 'ioredis';
+import type Redis from 'ioredis';
+import { AppError } from '../utils/errors';
+import { logger } from '../utils/logger';
+import { createRedisClient } from '../utils/redis';
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -40,7 +43,10 @@ export class RedisSlidingWindowRateLimiter implements SlidingWindowRateLimiter {
 
   constructor(redisUrlOrClient: string | Pick<Redis, 'eval' | 'quit'>) {
     if (typeof redisUrlOrClient === 'string') {
-      this.redis = new Redis(redisUrlOrClient);
+      this.redis = createRedisClient(
+        redisUrlOrClient,
+        'RedisSlidingWindowRateLimiter',
+      );
       this.ownsClient = true;
     } else {
       this.redis = redisUrlOrClient;
@@ -55,15 +61,27 @@ export class RedisSlidingWindowRateLimiter implements SlidingWindowRateLimiter {
   ): Promise<RateLimitResult> {
     const now = Date.now();
     const member = `${now}:${randomUUID()}`;
-    const raw = (await this.redis.eval(
-      SLIDING_WINDOW_LUA,
-      1,
-      `krikbuzz:ratelimit:${key}`,
-      String(now),
-      String(windowMs),
-      String(limit),
-      member,
-    )) as [number, number, number];
+    let raw: [number, number, number];
+    try {
+      raw = (await this.redis.eval(
+        SLIDING_WINDOW_LUA,
+        1,
+        `krikbuzz:ratelimit:${key}`,
+        String(now),
+        String(windowMs),
+        String(limit),
+        member,
+      )) as [number, number, number];
+    } catch (error) {
+      logger.error(
+        { err: error, key },
+        'RedisSlidingWindowRateLimiter: Redis eval failed',
+      );
+      throw new AppError(
+        503,
+        'Rate limiting service is temporarily unavailable. Please try again shortly.',
+      );
+    }
 
     return {
       allowed: Number(raw[0]) === 1,

@@ -52,16 +52,24 @@ import {
   updatePlayer,
   updateTeam,
 } from '../services/teamPlayer.service';
+import { updateAiSettingsSchema } from '../modules/admin/aiControl.validation';
+import {
+  sharedAiControlService,
+  type AiControlService,
+} from '../services/aiControl.service';
 import type { MatchSimulator } from '../services/matchSimulator.service';
 import {
   getOutboxDiagnostics,
   type OutboxWorker,
 } from '../services/outboxWorker.service';
+import type { VoiceCommentaryService } from '../services/voiceCommentary.service';
 import { AppError } from '../utils/errors';
 
 export interface AdminRouterOptions extends ManualScoringDependencies {
   simulator?: MatchSimulator;
   outboxWorker?: OutboxWorker;
+  aiControlService?: AiControlService;
+  voiceCommentaryService?: VoiceCommentaryService;
 }
 
 export function createAdminRouter(
@@ -72,7 +80,14 @@ export function createAdminRouter(
       ? { simulator: options }
       : (options as AdminRouterOptions);
 
-  const { simulator, publisher, commentaryService, outboxWorker } = resolved;
+  const {
+    simulator,
+    publisher,
+    commentaryService,
+    outboxWorker,
+    aiControlService = sharedAiControlService,
+    voiceCommentaryService,
+  } = resolved;
   const router = Router();
 
   router.use(authenticate, authorize('ADMIN'));
@@ -582,6 +597,95 @@ export function createAdminRouter(
       try {
         const diagnostics = await getOutboxDiagnostics(outboxWorker);
         res.status(200).json(diagnostics);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  // AI Control Centre
+  router.get(
+    '/ai/settings',
+    async (_req: Request, res: Response, next: NextFunction) => {
+      try {
+        const settings = await aiControlService.getSettings({ bypassCache: true });
+        res.status(200).json({ settings });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.patch(
+    '/ai/settings',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const input = updateAiSettingsSchema.parse(req.body);
+        const settings = await aiControlService.updateSettings(
+          input,
+          req.user?.userId,
+        );
+        res.status(200).json({ settings });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/ai/status',
+    async (_req: Request, res: Response, next: NextFunction) => {
+      try {
+        const ttsMetrics = voiceCommentaryService
+          ? await voiceCommentaryService.getMetricsSnapshot()
+          : {
+              requests: 0,
+              successes: 0,
+              failures: 0,
+              audioCount: 0,
+              storageStatus: 'OK' as const,
+              lastSuccessAt: null,
+              lastError: null,
+              lastErrorAt: null,
+            };
+        const status = await aiControlService.getStatus(ttsMetrics);
+        res.status(200).json(status);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/ai/metrics',
+    async (_req: Request, res: Response, next: NextFunction) => {
+      try {
+        const ttsMetrics = voiceCommentaryService
+          ? await voiceCommentaryService.getMetricsSnapshot()
+          : {
+              requests: 0,
+              successes: 0,
+              failures: 0,
+              audioCount: 0,
+              storageStatus: 'OK' as const,
+              lastSuccessAt: null,
+              lastError: null,
+              lastErrorAt: null,
+            };
+        const metrics = aiControlService.getMetrics(ttsMetrics);
+        res.status(200).json(metrics);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/ai/audit',
+    async (_req: Request, res: Response, next: NextFunction) => {
+      try {
+        const logs = await aiControlService.listAuditLogs();
+        res.status(200).json({ logs });
       } catch (error) {
         next(error);
       }

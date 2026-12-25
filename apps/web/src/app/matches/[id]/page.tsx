@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { AskMatchPanel } from '@/components/AskMatchPanel';
@@ -15,6 +15,7 @@ import { OverBallStrip } from '@/components/OverBallStrip';
 import { PredictionsPanel } from '@/components/PredictionsPanel';
 import { ScorecardPanel } from '@/components/ScorecardPanel';
 import { StitchIcon } from '@/components/StitchIcon';
+import { VoiceCommentaryPlayer } from '@/components/VoiceCommentaryPlayer';
 import { useMatchCentre } from '@/hooks/useMatchCentre';
 
 function parseMatchTab(value: string | null): MatchTabId {
@@ -32,12 +33,29 @@ function parseMatchTab(value: string | null): MatchTabId {
   return 'overview';
 }
 
+function MatchCentreSkeleton() {
+  return (
+    <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+      <div className="h-48 animate-pulse rounded-md border border-light-outline bg-light-surface-card" />
+      <div className="h-80 animate-pulse rounded-md border border-light-outline bg-light-surface-card" />
+    </main>
+  );
+}
+
 export default function MatchCentrePage({
   params,
 }: {
   params: { id: string };
 }) {
   const matchId = decodeURIComponent(params.id);
+  return (
+    <Suspense fallback={<MatchCentreSkeleton />}>
+      <MatchCentreContent matchId={matchId} />
+    </Suspense>
+  );
+}
+
+function MatchCentreContent({ matchId }: { matchId: string }) {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get('tab');
 
@@ -45,8 +63,11 @@ export default function MatchCentrePage({
     match,
     balls,
     commentariesBySeq,
+    latestVoiceEvent,
     chatMessages,
     leaderboard,
+    leaderboardLoading,
+    leaderboardError,
     scorecard,
     loading,
     error,
@@ -70,12 +91,7 @@ export default function MatchCentrePage({
   }, [tabParam]);
 
   if (loading) {
-    return (
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-        <div className="h-48 animate-pulse rounded-md border border-light-outline bg-light-surface-card" />
-        <div className="h-80 animate-pulse rounded-md border border-light-outline bg-light-surface-card" />
-      </main>
-    );
+    return <MatchCentreSkeleton />;
   }
 
   if (error || !match) {
@@ -124,6 +140,11 @@ export default function MatchCentrePage({
             Detected missed deliveries; syncing from server...
           </p>
         )}
+
+        <VoiceCommentaryPlayer
+          matchId={match.id}
+          latestEvent={latestVoiceEvent}
+        />
 
         {activeTab === 'overview' && (
           <div className="space-y-6">
@@ -184,7 +205,7 @@ export default function MatchCentrePage({
                   </p>
                 </div>
 
-                <PredictionsPanel match={match} balls={balls} />
+                <PredictionsPanel match={match} balls={balls} showHistory={false} />
 
                 <div className="rounded-md border border-light-outline bg-light-surface-card p-4 shadow-sm">
                   <div className="flex items-center justify-between pb-2.5 border-b border-light-outline">
@@ -250,12 +271,26 @@ export default function MatchCentrePage({
         )}
 
         {activeTab === 'predictions' && (
-          <PredictionsPanel match={match} balls={balls} />
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+            <div className="lg:col-span-7">
+              <PredictionsPanel match={match} balls={balls} />
+            </div>
+            <div className="lg:col-span-5">
+              <LeaderboardPanel
+                entries={leaderboard}
+                loading={leaderboardLoading}
+                error={leaderboardError}
+                onRefresh={refreshLeaderboard}
+              />
+            </div>
+          </div>
         )}
 
         {activeTab === 'leaderboard' && (
           <LeaderboardPanel
             entries={leaderboard}
+            loading={leaderboardLoading}
+            error={leaderboardError}
             onRefresh={refreshLeaderboard}
           />
         )}

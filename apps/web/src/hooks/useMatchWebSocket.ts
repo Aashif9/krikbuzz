@@ -6,8 +6,10 @@ import type {
   WsBallUndoneEvent,
   WsChatEvent,
   WsCommentaryEvent,
+  WsLeaderboardEvent,
   WsMatchEvent,
   WsMatchStateEvent,
+  WsVoiceCommentaryEvent,
 } from '@krikbuzz/types';
 import { publicEnv } from '@/lib/env';
 
@@ -26,6 +28,9 @@ export interface UseMatchWebSocketOptions {
   onMatchState?: (event: WsMatchStateEvent) => void;
   onChat?: (event: WsChatEvent) => void;
   onCommentary?: (event: WsCommentaryEvent) => void;
+  onVoiceCommentary?: (event: WsVoiceCommentaryEvent) => void;
+  onLeaderboard?: (event: WsLeaderboardEvent) => void;
+  onReconnect?: () => void;
   onSequenceGap?: (expectedSeq: number, receivedSeq: number) => void;
 }
 
@@ -47,6 +52,9 @@ export function useMatchWebSocket({
   onMatchState,
   onChat,
   onCommentary,
+  onVoiceCommentary,
+  onLeaderboard,
+  onReconnect,
   onSequenceGap,
 }: UseMatchWebSocketOptions): UseMatchWebSocketResult {
   const [status, setStatus] = useState<WebSocketStatus>(
@@ -61,6 +69,9 @@ export function useMatchWebSocket({
   const onMatchStateRef = useRef(onMatchState);
   const onChatRef = useRef(onChat);
   const onCommentaryRef = useRef(onCommentary);
+  const onVoiceCommentaryRef = useRef(onVoiceCommentary);
+  const onLeaderboardRef = useRef(onLeaderboard);
+  const onReconnectRef = useRef(onReconnect);
   const onSequenceGapRef = useRef(onSequenceGap);
 
   useEffect(() => {
@@ -89,6 +100,18 @@ export function useMatchWebSocket({
   useEffect(() => {
     onCommentaryRef.current = onCommentary;
   }, [onCommentary]);
+
+  useEffect(() => {
+    onVoiceCommentaryRef.current = onVoiceCommentary;
+  }, [onVoiceCommentary]);
+
+  useEffect(() => {
+    onLeaderboardRef.current = onLeaderboard;
+  }, [onLeaderboard]);
+
+  useEffect(() => {
+    onReconnectRef.current = onReconnect;
+  }, [onReconnect]);
 
   useEffect(() => {
     onSequenceGapRef.current = onSequenceGap;
@@ -120,6 +143,9 @@ export function useMatchWebSocket({
         }
         reconnectDelay = INITIAL_RECONNECT_DELAY_MS;
         setStatus('connected');
+        if (isReconnect) {
+          onReconnectRef.current?.();
+        }
       };
 
       ws.onmessage = (message) => {
@@ -163,6 +189,16 @@ export function useMatchWebSocket({
 
         if (event.type === 'commentary') {
           onCommentaryRef.current?.(event);
+          return;
+        }
+
+        if (event.type === 'voice_commentary') {
+          onVoiceCommentaryRef.current?.(event);
+          return;
+        }
+
+        if (event.type === 'leaderboard') {
+          onLeaderboardRef.current?.(event);
           return;
         }
 

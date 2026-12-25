@@ -5,10 +5,17 @@ import type { LeaderboardEntryDto } from '@krikbuzz/types';
 
 interface LeaderboardPanelProps {
   entries: LeaderboardEntryDto[];
+  loading?: boolean;
+  error?: string | null;
   onRefresh: () => Promise<void>;
 }
 
-export function LeaderboardPanel({ entries, onRefresh }: LeaderboardPanelProps) {
+export function LeaderboardPanel({
+  entries,
+  loading = false,
+  error = null,
+  onRefresh,
+}: LeaderboardPanelProps) {
   const [refreshing, setRefreshing] = useState(false);
 
   async function handleRefresh() {
@@ -31,21 +38,36 @@ export function LeaderboardPanel({ entries, onRefresh }: LeaderboardPanelProps) 
             Fan Leaderboard
           </h2>
           <p className="mt-0.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
-            Updated after every completed over
+            Updated live after every scored over
           </p>
         </div>
 
         <button
           type="button"
           onClick={() => void handleRefresh()}
-          disabled={refreshing}
+          disabled={refreshing || loading}
           className="rounded border border-light-outline px-3 py-1.5 text-xs font-semibold text-light-on-surface-muted transition hover:bg-light-surface-elevated disabled:opacity-50 dark:border-outline dark:text-on-surface-muted dark:hover:bg-surface-elevated"
         >
           {refreshing ? 'Refreshing...' : 'Refresh'}
         </button>
       </div>
 
-      {entries.length === 0 ? (
+      {error && (
+        <p
+          role="alert"
+          className="mt-4 rounded bg-light-error-container px-3 py-2 text-xs font-semibold text-light-on-error-container dark:bg-error-container dark:text-on-error-container"
+        >
+          {error}
+        </p>
+      )}
+
+      {loading && entries.length === 0 ? (
+        <div className="mt-4 space-y-2.5">
+          <div className="h-10 animate-pulse rounded bg-light-surface-elevated dark:bg-surface-elevated" />
+          <div className="h-10 animate-pulse rounded bg-light-surface-elevated dark:bg-surface-elevated" />
+          <div className="h-10 animate-pulse rounded bg-light-surface-elevated dark:bg-surface-elevated" />
+        </div>
+      ) : entries.length === 0 ? (
         <div className="mt-5 rounded border border-light-outline bg-light-surface p-6 text-center dark:border-outline dark:bg-surface">
           <p className="text-sm font-semibold text-light-on-surface dark:text-on-surface">
             No scored predictions yet.
@@ -59,23 +81,27 @@ export function LeaderboardPanel({ entries, onRefresh }: LeaderboardPanelProps) 
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-light-outline text-xs uppercase text-light-on-surface-muted dark:border-outline dark:text-on-surface-muted">
-                <th className="py-2.5 pr-4">Rank</th>
-                <th className="py-2.5 pr-4">Fan</th>
-                <th className="py-2.5 pr-4 text-right">Overs</th>
+                <th className="py-2.5 pr-3">Rank</th>
+                <th className="py-2.5 pr-3">Fan</th>
+                <th className="py-2.5 pr-3 text-right">Predictions</th>
+                <th className="py-2.5 pr-3 text-right">Correct</th>
                 <th className="py-2.5 text-right">Points</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-light-outline dark:divide-outline">
               {entries.map((entry, index) => (
                 <tr key={entry.userId}>
-                  <td className="py-3 pr-4 font-mono font-bold text-light-warning tabular-nums dark:text-warning">
-                    #{index + 1}
+                  <td className="py-3 pr-3 font-mono font-bold text-light-warning tabular-nums dark:text-warning">
+                    #{entry.rank ?? index + 1}
                   </td>
-                  <td className="py-3 pr-4 font-semibold text-light-on-surface dark:text-on-surface">
+                  <td className="py-3 pr-3 font-semibold text-light-on-surface dark:text-on-surface">
                     {entry.name}
                   </td>
-                  <td className="py-3 pr-4 text-right font-mono text-light-on-surface-muted tabular-nums dark:text-on-surface-muted">
-                    {entry.predictionsScored}
+                  <td className="py-3 pr-3 text-right font-mono text-light-on-surface-muted tabular-nums dark:text-on-surface-muted">
+                    {entry.totalPredictions}
+                  </td>
+                  <td className="py-3 pr-3 text-right font-mono text-light-on-surface-muted tabular-nums dark:text-on-surface-muted">
+                    {entry.correctPredictions}
                   </td>
                   <td className="py-3 text-right font-mono font-bold text-light-primary tabular-nums dark:text-primary">
                     {entry.totalPoints}

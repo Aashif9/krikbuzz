@@ -2,6 +2,10 @@ import type { ChatMessageDto } from '@krikbuzz/types';
 import { prisma } from '../config/prisma';
 import { AppError } from '../utils/errors';
 import {
+  sharedAiControlService,
+  type AiControlService,
+} from './aiControl.service';
+import {
   moderateChatMessage,
   type ModerationDecision,
 } from './chatModeration.service';
@@ -15,6 +19,7 @@ export interface SendChatDependencies {
   rateLimiter: SlidingWindowRateLimiter;
   publisher?: BallEventPublisher;
   moderateFn?: (text: string) => Promise<ModerationDecision>;
+  aiControlService?: AiControlService;
 }
 
 export async function sendChatMessage(
@@ -45,11 +50,25 @@ export async function sendChatMessage(
     );
   }
 
-  const moderate = deps.moderateFn ?? moderateChatMessage;
-  const decision = await moderate(text);
+  const aiControlService = deps.aiControlService ?? sharedAiControlService;
+  const settings = await aiControlService.getSettings();
+  const moderationActive =
+    settings.masterEnabled && settings.chatModerationEnabled;
 
-  if (!decision.allowed) {
-    throw new AppError(422, 'Message blocked by content moderation');
+  if (!moderationActive) {
+    if (!settings.allowUnmoderatedChat) {
+      throw new AppError(
+        503,
+        'Fan chat is currently paused while AI moderation is disabled',
+      );
+    }
+  } else {
+    const moderate = deps.moderateFn ?? moderateChatMessage;
+    const decision = await moderate(text);
+
+    if (!decision.allowed) {
+      throw new AppError(422, 'Message blocked by content moderation');
+    }
   }
 
   const created = await prisma.chatMessage.create({

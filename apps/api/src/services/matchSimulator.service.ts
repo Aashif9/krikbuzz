@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
-import Redis from 'ioredis';
+import type Redis from 'ioredis';
+import { createRedisClient } from '../utils/redis';
 import { ExtraType, MatchFormat, MatchStatus, Prisma } from '@prisma/client';
 import { env } from '../config/env';
 import { prisma } from '../config/prisma';
@@ -156,7 +157,7 @@ class RedisSimulatorLease implements SimulatorLease {
 
   constructor(matchId: string, redisUrl: string) {
     this.key = `krikbuzz:sim:lease:${matchId}`;
-    this.redis = new Redis(redisUrl);
+    this.redis = createRedisClient(redisUrl, 'RedisSimulatorLease');
   }
 
   async acquire(): Promise<boolean> {
@@ -317,7 +318,10 @@ export class MatchSimulator {
     // Generate commentary asynchronously so AI latency or failures never block ball delivery.
     if (this.commentaryService) {
       void this.commentaryService
-        .generateAndPublishForBall(this.matchId, result.ball)
+        .generateAndPublishForBall(this.matchId, result.ball, {
+          inningsCompleted: result.innings.status === 'COMPLETED',
+          matchCompleted: result.match.status === 'COMPLETED',
+        })
         .catch((error) => {
           console.error('Commentary generation failed:', error);
         });

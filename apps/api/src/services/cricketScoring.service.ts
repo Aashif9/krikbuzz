@@ -13,7 +13,7 @@ import type { BallDto, MatchDto, MatchInningsDto, WsMatchEvent } from '@krikbuzz
 import { prisma } from '../config/prisma';
 import { AppError } from '../utils/errors';
 import { logger } from '../utils/logger';
-import { scorePredictionsForOver } from './prediction.service';
+import { getLeaderboard, scorePredictionsForOver } from './prediction.service';
 
 export const DEFAULT_MAX_OVERS = 20;
 export const MAX_WICKETS_PER_INNINGS = 10;
@@ -45,7 +45,12 @@ export interface RecordDeliveryOptions {
 export async function writeOutboxEvent(
   tx: Prisma.TransactionClient,
   aggregateId: string,
-  eventType: 'BALL_RECORDED' | 'BALL_UNDONE' | 'BALL_CORRECTED' | 'MATCH_STATE',
+  eventType:
+    | 'BALL_RECORDED'
+    | 'BALL_UNDONE'
+    | 'BALL_CORRECTED'
+    | 'MATCH_STATE'
+    | 'LEADERBOARD_UPDATED',
   payload: WsMatchEvent,
 ): Promise<string> {
   const eventId = randomUUID();
@@ -124,7 +129,7 @@ function toInningsDto(innings: Innings): MatchInningsDto {
   };
 }
 
-function toBallDto(ball: Ball): BallDto {
+export function toBallDto(ball: Ball): BallDto {
   return {
     id: ball.id,
     matchId: ball.matchId,
@@ -487,8 +492,14 @@ export async function recordDelivery(
       }
     }
 
+    let scoredCount = 0;
     if (overCompleted || inningsFinished || targetChased) {
-      await scorePredictionsForOver(matchId, match.currentInnings, overNumber, tx);
+      scoredCount = await scorePredictionsForOver(
+        matchId,
+        match.currentInnings,
+        overNumber,
+        tx,
+      );
     }
 
     const allInnings = await tx.innings.findMany({
@@ -512,6 +523,15 @@ export async function recordDelivery(
         match: matchDto,
       },
     );
+
+    if (scoredCount > 0) {
+      const leaderboard = await getLeaderboard(matchId, tx);
+      await writeOutboxEvent(tx, matchId, 'LEADERBOARD_UPDATED', {
+        type: 'leaderboard',
+        matchId,
+        leaderboard,
+      });
+    }
 
     return {
       ball: ballDto,
@@ -645,11 +665,12 @@ export async function undoLastDelivery(
     }
 
     // Clear prediction scores for the affected over if undoing reopened it.
+    let clearedScoresCount = 0;
     const legalInOver = remainingInningsBalls.filter(
       (item) => item.over === latestBall.over && isLegalDelivery(item.extraType),
     ).length;
     if (legalInOver < 6 && !isInningsComplete(wickets, legalBalls, match.oversLimit)) {
-      await tx.predictionScore.deleteMany({
+      const deletedScores = await tx.predictionScore.deleteMany({
         where: {
           prediction: {
             matchId,
@@ -658,6 +679,7 @@ export async function undoLastDelivery(
           },
         },
       });
+      clearedScoresCount = deletedScores.count;
     }
 
     await tx.innings.update({
@@ -709,6 +731,15 @@ export async function undoLastDelivery(
       undoneSeq: latestBall.seq,
       match: matchDto,
     });
+
+    if (clearedScoresCount > 0) {
+      const leaderboard = await getLeaderboard(matchId, tx);
+      await writeOutboxEvent(tx, matchId, 'LEADERBOARD_UPDATED', {
+        type: 'leaderboard',
+        matchId,
+        leaderboard,
+      });
+    }
 
     return {
       undoneSeq: latestBall.seq,

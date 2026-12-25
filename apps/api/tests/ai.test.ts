@@ -7,7 +7,11 @@ import { MatchStatus } from '@prisma/client';
 import type { BallDto, WsCommentaryEvent } from '@krikbuzz/types';
 import { createApp } from '../src/app';
 import { prisma } from '../src/config/prisma';
+import { sharedAiControlService } from '../src/services/aiControl.service';
 import type { AiProvider } from '../src/services/aiProvider.service';
+import { GeminiAiProvider } from '../src/services/aiProvider.service';
+import { AiWorkloadManager } from '../src/services/aiWorkloadManager.service';
+import { moderateChatMessage } from '../src/services/chatModeration.service';
 import { CommentaryService } from '../src/services/commentary.service';
 import { recordDelivery } from '../src/services/cricketScoring.service';
 import { InMemoryBallEventPublisher } from '../src/services/eventPublisher.service';
@@ -37,6 +41,9 @@ describe('AI Features: Ball Commentary, Ask the Match & Moderation', () => {
   });
 
   beforeEach(async () => {
+    sharedAiControlService.invalidateCache();
+    sharedAiControlService.viewerRegistry.clear();
+    await prisma.aiSettings.deleteMany();
     await prisma.ballCommentary.deleteMany();
     await prisma.chatMessage.deleteMany();
     await prisma.ball.deleteMany();
@@ -103,8 +110,8 @@ describe('AI Features: Ball Commentary, Ask the Match & Moderation', () => {
         expect(saved).not.toBeNull();
         expect(saved?.source).toBe('GEMINI');
         expect(saved?.text).toBe('Cracking boundary through the covers!');
-        expect(receivedPrompt).toContain('"runs":4');
-        expect(receivedPrompt).not.toContain('India');
+        expect(receivedPrompt).toContain('"runsScored":4');
+        expect(receivedPrompt).toContain('India');
 
         await new Promise((r) => setTimeout(r, 80));
         expect(commentaryEvents).toHaveLength(1);
@@ -132,7 +139,10 @@ describe('AI Features: Ball Commentary, Ask the Match & Moderation', () => {
         },
       };
 
-      const service = new CommentaryService({ aiProvider: failingAi });
+      const service = new CommentaryService({
+        aiProvider: failingAi,
+        requireActiveViewers: false,
+      });
       const first = await service.generateAndPublishForBall(MATCH_ID, SAMPLE_BALL);
 
       expect(first).not.toBeNull();
@@ -146,6 +156,161 @@ describe('AI Features: Ball Commentary, Ask the Match & Moderation', () => {
         where: { matchId: MATCH_ID, seq: 1 },
       });
       expect(dbRows).toHaveLength(1);
+    });
+
+    it('generates LLM commentary for every delivery type while active and enabled', async () => {
+      let aiCalls = 0;
+      const mockAi: AiProvider = {
+        generateText: async () => {
+          aiCalls += 1;
+          return 'Grounded delivery commentary!';
+        },
+      };
+
+      const service = new CommentaryService({
+        aiProvider: mockAi,
+        requireActiveViewers: false,
+      });
+
+      const dotBall: BallDto = { ...SAMPLE_BALL, seq: 1, ball: 1, runs: 0 };
+      const singleBall: BallDto = { ...SAMPLE_BALL, seq: 2, ball: 2, runs: 1 };
+      const twoBall: BallDto = { ...SAMPLE_BALL, seq: 3, ball: 3, runs: 2 };
+      const fourBall: BallDto = { ...SAMPLE_BALL, seq: 4, ball: 4, runs: 4 };
+      const sixBall: BallDto = { ...SAMPLE_BALL, seq: 5, ball: 5, runs: 6 };
+      const wicketBall: BallDto = {
+        ...SAMPLE_BALL,
+        seq: 6,
+        ball: 6,
+        runs: 0,
+        wicket: true,
+      };
+
+      const r1 = await service.generateAndPublishForBall(MATCH_ID, dotBall);
+      const r2 = await service.generateAndPublishForBall(MATCH_ID, singleBall);
+      const r3 = await service.generateAndPublishForBall(MATCH_ID, twoBall);
+      const r4 = await service.generateAndPublishForBall(MATCH_ID, fourBall);
+      const r5 = await service.generateAndPublishForBall(MATCH_ID, sixBall);
+      const r6 = await service.generateAndPublishForBall(MATCH_ID, wicketBall);
+      expect(r1?.source).toBe('GEMINI');
+      expect(r2?.source).toBe('GEMINI');
+      expect(r3?.source).toBe('GEMINI');
+      expect(r4?.source).toBe('GEMINI');
+      expect(r5?.source).toBe('GEMINI');
+      expect(r6?.source).toBe('GEMINI');
+      expect(aiCalls).toBe(6);
+    });
+  });
+
+  describe('AI Workload Manager, Priorities & Retry Policy', () => {
+    it('bounds commentary concurrency, coalesces stale commentary, and prioritizes chat moderation', async () => {
+      const manager = new AiWorkloadManager({
+        globalMaxConcurrency: 2,
+        featureMaxConcurrency: {
+          CHAT_MODERATION: 2,
+          COMMENTARY: 1,
+        },
+        featureMaxQueueSize: {
+          COMMENTARY: 2,
+        },
+        baseBackoffMs: 10,
+      });
+
+      const executionOrder: string[] = [];
+      let commentaryInFlight = 0;
+      let maxCommentaryInFlight = 0;
+
+      const makeCommentaryTask = (label: string) =>
+        manager
+          .execute('COMMENTARY', 'gemini-3.5-flash-lite', async () => {
+            commentaryInFlight += 1;
+            maxCommentaryInFlight = Math.max(
+              maxCommentaryInFlight,
+              commentaryInFlight,
+            );
+            executionOrder.push(label);
+            await new Promise((r) => setTimeout(r, 40));
+            commentaryInFlight -= 1;
+            return label;
+          })
+          .catch((err: Error) => `dropped:${err.message}`);
+
+      // 1 active + 2 queued + 1 overflow -> oldest queued commentary is dropped stale
+      const c1 = makeCommentaryTask('c1');
+      const c2 = makeCommentaryTask('c2');
+      const c3 = makeCommentaryTask('c3');
+      const c4 = makeCommentaryTask('c4');
+
+      // Enqueue P0 chat moderation while commentary queue has pending items
+      const mod = manager.execute('CHAT_MODERATION', 'gemini-3.5-flash-lite', async () => {
+        executionOrder.push('mod');
+        return 'ok';
+      });
+
+      const results = await Promise.all([c1, c2, c3, c4, mod]);
+      expect(maxCommentaryInFlight).toBe(1);
+      // c2 was dropped as stale when c4 arrived
+      expect(results[1]).toContain('dropped:');
+      expect(results[4]).toBe('ok');
+      // Moderation ran immediately without waiting behind c3/c4 commentary
+      expect(executionOrder.indexOf('mod')).toBeLessThan(
+        executionOrder.indexOf('c4'),
+      );
+
+      const metrics = manager.getMetrics();
+      expect(metrics.byFeature.COMMENTARY.droppedStale).toBe(1);
+      expect(metrics.byFeature.CHAT_MODERATION.successes).toBe(1);
+    });
+
+    it('never retries non-transient 404/401 errors and retries transient 503 only for high-priority features', async () => {
+      const manager = new AiWorkloadManager({ baseBackoffMs: 5 });
+
+      let calls404 = 0;
+      const provider = new GeminiAiProvider({
+        apiKey: 'test-key',
+        model: 'bad-model',
+        workloadManager: manager,
+        fetchFn: async () => {
+          calls404 += 1;
+          return new Response(JSON.stringify({ error: { code: 404 } }), {
+            status: 404,
+          });
+        },
+      });
+
+      await expect(
+        provider.generateText({
+          prompt: 'hi',
+          feature: 'ASK_MATCH',
+        }),
+      ).rejects.toMatchObject({ statusCode: 503 });
+      // 404 is permanent -> must NOT retry
+      expect(calls404).toBe(1);
+
+      let modCalls = 0;
+      const decision = await moderateChatMessage('Go India!', {
+        apiKey: 'test-key',
+        workloadManager: manager,
+        fetchFn: async () => {
+          modCalls += 1;
+          if (modCalls === 1) {
+            return new Response('overloaded', { status: 503 });
+          }
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [{ text: JSON.stringify({ allowed: true, reason: 'ok' }) }],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        },
+      });
+      expect(decision.allowed).toBe(true);
+      expect(modCalls).toBe(2);
     });
   });
 
@@ -204,7 +369,7 @@ describe('AI Features: Ball Commentary, Ask the Match & Moderation', () => {
         .send({ question: 'Who is batting right now?' });
       expect(playerQuestion.status).toBe(200);
       expect(playerQuestion.body.answer).toContain('not available in the match record');
-      expect(aiCalled).toBe(false);
+      expect(aiCalled).toBe(true);
 
       const modelRefusal = await request(testApp)
         .post(`/api/matches/${MATCH_ID}/ask`)

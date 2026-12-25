@@ -1,31 +1,77 @@
 import type { AskMatchResponse } from '@krikbuzz/types';
 import { prisma } from '../config/prisma';
 import { AppError } from '../utils/errors';
+import {
+  sharedAiControlService,
+  type AiControlService,
+} from './aiControl.service';
 import { createDefaultAiProvider, type AiProvider } from './aiProvider.service';
-import { calculateRunRate, formatOvers } from './cricketScoring.service';
-
-const UNSUPPORTED_TOPIC_PATTERN =
-  /\b(weather|rain|pitch|venue|stadium|umpire|toss|captain|batsman|batter|bowler|player|lineup|squad|who is batting|who is bowling|predict|who will win)\b/i;
+import {
+  calculateRunRate,
+  formatOvers,
+  isLegalDelivery,
+} from './cricketScoring.service';
+import { getMatchScorecard, resolveInningsTeams } from './scorecard.service';
 
 const UNAVAILABLE_ANSWER =
-  'I can only answer questions using the match facts stored here (teams, status, innings, runs, wickets, overs, run rate, and recent deliveries). That information is not available in the match record.';
+  'That information is not available in the match record yet.';
 
-interface MatchFacts {
+interface OverSummaryFact {
+  inningsNumber: number;
+  overNumber: number;
+  runs: number;
+  wickets: number;
+  legalBalls: number;
+}
+
+export interface MatchFacts {
   matchId: string;
   team1: string;
   team2: string;
+  format: string;
+  venue: string | null;
+  tournamentName: string | null;
+  oversLimit: number;
   status: string;
   currentInnings: number;
+  tossWinner: string | null;
+  tossDecision: string | null;
+  resultText: string | null;
   innings: Array<{
     inningsNumber: number;
+    status: string;
+    battingTeam: string;
+    bowlingTeam: string;
     runs: number;
     wickets: number;
+    wicketsRemaining: number;
     legalBalls: number;
     overs: string;
     runRate: number;
+    strikerName: string | null;
+    nonStrikerName: string | null;
+    bowlerName: string | null;
   }>;
   target: number | null;
   runsNeeded: number | null;
+  ballsRemaining: number | null;
+  requiredRunRate: number | null;
+  lastOver: OverSummaryFact | null;
+  previousOver: OverSummaryFact | null;
+  highestScorer: {
+    inningsNumber: number;
+    playerName: string;
+    runs: number;
+    balls: number;
+    strikeRate: number;
+  } | null;
+  highestWicketTaker: {
+    inningsNumber: number;
+    playerName: string;
+    wickets: number;
+    runsConceded: number;
+    overs: string;
+  } | null;
   totalBallsRecorded: number;
   recentBalls: Array<{
     seq: number;
@@ -36,6 +82,8 @@ interface MatchFacts {
     extras: number;
     extraType: string | null;
     wicket: boolean;
+    strikerName: string | null;
+    bowlerName: string | null;
   }>;
 }
 
@@ -53,23 +101,33 @@ export async function buildMatchFacts(matchId: string): Promise<MatchFacts> {
     throw new AppError(404, 'Match not found');
   }
 
-  const [totalBallsRecorded, recentBallsDesc] = await Promise.all([
+  const [totalBallsRecorded, allBalls, scorecard] = await Promise.all([
     prisma.ball.count({ where: { matchId } }),
     prisma.ball.findMany({
       where: { matchId },
-      orderBy: { seq: 'desc' },
-      take: 12,
+      orderBy: { seq: 'asc' },
     }),
+    getMatchScorecard(matchId).catch(() => null),
   ]);
 
-  const inningsFacts = match.innings.map((inn) => ({
-    inningsNumber: inn.inningsNumber,
-    runs: inn.runs,
-    wickets: inn.wickets,
-    legalBalls: inn.legalBalls,
-    overs: formatOvers(inn.legalBalls),
-    runRate: calculateRunRate(inn.runs, inn.legalBalls),
-  }));
+  const inningsFacts = match.innings.map((inn) => {
+    const teams = resolveInningsTeams(match, inn.inningsNumber);
+    return {
+      inningsNumber: inn.inningsNumber,
+      status: inn.status,
+      battingTeam: teams.battingTeam,
+      bowlingTeam: teams.bowlingTeam,
+      runs: inn.runs,
+      wickets: inn.wickets,
+      wicketsRemaining: Math.max(0, 10 - inn.wickets),
+      legalBalls: inn.legalBalls,
+      overs: formatOvers(inn.legalBalls),
+      runRate: calculateRunRate(inn.runs, inn.legalBalls),
+      strikerName: inn.strikerName,
+      nonStrikerName: inn.nonStrikerName,
+      bowlerName: inn.bowlerName,
+    };
+  });
 
   const firstInnings = inningsFacts.find((inn) => inn.inningsNumber === 1);
   const secondInnings = inningsFacts.find((inn) => inn.inningsNumber === 2);
@@ -79,81 +137,196 @@ export async function buildMatchFacts(matchId: string): Promise<MatchFacts> {
     target !== null && secondInnings
       ? Math.max(0, target - secondInnings.runs)
       : null;
+  const maxBalls = match.oversLimit * 6;
+  const ballsRemaining =
+    target !== null && secondInnings
+      ? Math.max(0, maxBalls - secondInnings.legalBalls)
+      : null;
+  const requiredRunRate =
+    runsNeeded !== null && ballsRemaining !== null && ballsRemaining > 0
+      ? Number(((runsNeeded / ballsRemaining) * 6).toFixed(2))
+      : null;
+
+  // Group balls by (innings, over) for deterministic over summaries
+  const overMap = new Map<string, OverSummaryFact>();
+  for (const b of allBalls) {
+    const key = `${b.innings}:${b.over}`;
+    const existing = overMap.get(key) ?? {
+      inningsNumber: b.innings,
+      overNumber: b.over,
+      runs: 0,
+      wickets: 0,
+      legalBalls: 0,
+    };
+    existing.runs += b.runs + b.extras;
+    if (b.wicket) existing.wickets += 1;
+    if (isLegalDelivery(b.extraType)) existing.legalBalls += 1;
+    overMap.set(key, existing);
+  }
+  const overList = Array.from(overMap.values());
+  const lastOver = overList.length > 0 ? overList[overList.length - 1]! : null;
+  const previousOver =
+    overList.length > 1 ? overList[overList.length - 2]! : null;
+
+  let highestScorer: MatchFacts['highestScorer'] = null;
+  let highestWicketTaker: MatchFacts['highestWicketTaker'] = null;
+
+  if (scorecard) {
+    for (const inn of scorecard.innings) {
+      for (const bat of inn.batting) {
+        if (!highestScorer || bat.runs > highestScorer.runs) {
+          highestScorer = {
+            inningsNumber: inn.inningsNumber,
+            playerName: bat.playerName,
+            runs: bat.runs,
+            balls: bat.balls,
+            strikeRate: bat.strikeRate,
+          };
+        }
+      }
+      for (const bowl of inn.bowling) {
+        if (
+          !highestWicketTaker ||
+          bowl.wickets > highestWicketTaker.wickets ||
+          (bowl.wickets === highestWicketTaker.wickets &&
+            bowl.runsConceded < highestWicketTaker.runsConceded)
+        ) {
+          if (bowl.wickets > 0) {
+            highestWicketTaker = {
+              inningsNumber: inn.inningsNumber,
+              playerName: bowl.playerName,
+              wickets: bowl.wickets,
+              runsConceded: bowl.runsConceded,
+              overs: bowl.overs,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  const recentBalls = allBalls.slice(-12).map((b) => ({
+    seq: b.seq,
+    innings: b.innings,
+    over: b.over,
+    ball: b.ball,
+    runs: b.runs,
+    extras: b.extras,
+    extraType: b.extraType,
+    wicket: b.wicket,
+    strikerName: b.strikerName,
+    bowlerName: b.bowlerName,
+  }));
 
   return {
     matchId: match.id,
     team1: match.team1,
     team2: match.team2,
+    format: match.format,
+    venue: match.venue,
+    tournamentName: match.tournamentName,
+    oversLimit: match.oversLimit,
     status: match.status,
     currentInnings: match.currentInnings,
+    tossWinner: match.tossWinner,
+    tossDecision: match.tossDecision,
+    resultText: match.resultText,
     innings: inningsFacts,
     target,
     runsNeeded,
+    ballsRemaining,
+    requiredRunRate,
+    lastOver,
+    previousOver,
+    highestScorer,
+    highestWicketTaker,
     totalBallsRecorded,
-    recentBalls: recentBallsDesc.reverse().map((b) => ({
-      seq: b.seq,
-      innings: b.innings,
-      over: b.over,
-      ball: b.ball,
-      runs: b.runs,
-      extras: b.extras,
-      extraType: b.extraType,
-      wicket: b.wicket,
-    })),
+    recentBalls,
   };
 }
 
 function buildAskMatchPrompt(facts: MatchFacts, question: string): string {
   return [
-    'You are a cricket match assistant for Krikbuzz Live.',
-    'Answer the user question using ONLY the verified JSON facts below.',
-    'Do not calculate or guess new statistics beyond the provided numbers, and do not use external cricket knowledge.',
-    'If the question asks about anything not present in the facts (such as player names, weather, venue, toss, or future predictions), set "answerable" to false.',
+    'You are a live cricket match analyst for Krikbuzz Live.',
+    'Answer the user question concisely and conversationally using ONLY the verified JSON facts below.',
+    'Never invent runs, wickets, player names, player stats, targets, partnerships, or match results.',
+    'If a requested statistic or field is null or missing from the facts (for example highestScorer is null, strikerName is null, or target is null), set "answerable" to false and explain that the information is not available in the match record yet.',
+    'If the user asks for a prediction, clearly distinguish verified current facts from uncertainty and do not state predictions as facts.',
     'Respond with JSON only: {"answerable": boolean, "answer": string}.',
     `Facts: ${JSON.stringify(facts)}`,
     `Question: ${JSON.stringify(question)}`,
   ].join('\n');
 }
 
+const inFlightAskRequests = new Map<string, Promise<AskMatchResponse>>();
+
 export async function askMatchQuestion(
   matchId: string,
   question: string,
   aiProvider?: AiProvider,
+  aiControlService: AiControlService = sharedAiControlService,
 ): Promise<AskMatchResponse> {
-  const facts = await buildMatchFacts(matchId);
-
-  if (UNSUPPORTED_TOPIC_PATTERN.test(question)) {
-    return { answer: UNAVAILABLE_ANSWER };
+  const settings = await aiControlService.getSettings();
+  if (!settings.masterEnabled || !settings.askMatchEnabled) {
+    throw new AppError(503, 'Ask Match Q&A is currently disabled');
   }
 
-  const provider = aiProvider ?? createDefaultAiProvider();
-  const raw = await provider.generateText({
-    prompt: buildAskMatchPrompt(facts, question),
-    temperature: 0,
-    responseMimeType: 'application/json',
-    timeoutMs: 5000,
+  const dedupeKey = `${matchId}:${question.trim().toLowerCase()}`;
+  const existing = inFlightAskRequests.get(dedupeKey);
+  if (existing && !aiProvider) {
+    return existing;
+  }
+
+  const run = async (): Promise<AskMatchResponse> => {
+    const facts = await buildMatchFacts(matchId);
+    const provider = aiProvider ?? createDefaultAiProvider();
+    const raw = await provider.generateText({
+      prompt: buildAskMatchPrompt(facts, question),
+      temperature: 0,
+      responseMimeType: 'application/json',
+      timeoutMs: 8000,
+      feature: 'ASK_MATCH',
+      provider: settings.askMatchProvider,
+      model: settings.askMatchModel,
+      matchId,
+    });
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new AppError(503, 'Match Q&A service returned an invalid response');
+    }
+
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      typeof (parsed as { answerable?: unknown }).answerable !== 'boolean' ||
+      typeof (parsed as { answer?: unknown }).answer !== 'string'
+    ) {
+      throw new AppError(503, 'Match Q&A service returned an invalid response');
+    }
+
+    const result = parsed as { answerable: boolean; answer: string };
+    if (!result.answerable || result.answer.trim().length === 0) {
+      return {
+        answer:
+          result.answer.trim().length > 0
+            ? result.answer.trim()
+            : UNAVAILABLE_ANSWER,
+      };
+    }
+
+    return { answer: result.answer.trim() };
+  };
+
+  const promise = run().finally(() => {
+    inFlightAskRequests.delete(dedupeKey);
   });
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw new AppError(503, 'Match Q&A service returned an invalid response');
+  if (!aiProvider) {
+    inFlightAskRequests.set(dedupeKey, promise);
   }
 
-  if (
-    typeof parsed !== 'object' ||
-    parsed === null ||
-    typeof (parsed as { answerable?: unknown }).answerable !== 'boolean' ||
-    typeof (parsed as { answer?: unknown }).answer !== 'string'
-  ) {
-    throw new AppError(503, 'Match Q&A service returned an invalid response');
-  }
-
-  const result = parsed as { answerable: boolean; answer: string };
-  if (!result.answerable || result.answer.trim().length === 0) {
-    return { answer: UNAVAILABLE_ANSWER };
-  }
-
-  return { answer: result.answer.trim() };
+  return promise;
 }

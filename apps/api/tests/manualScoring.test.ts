@@ -122,6 +122,7 @@ describe('Manual Live Scoring & Undo (Phase B)', () => {
     const commentaryService = new CommentaryService({
       publisher,
       aiProvider: mockAiProvider,
+      requireActiveViewers: false,
     });
 
     const app = createApp({ publisher, commentaryService });

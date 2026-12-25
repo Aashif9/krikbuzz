@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
-import Redis from 'ioredis';
+import type Redis from 'ioredis';
+import { createRedisClient } from '../utils/redis';
 import type { WsMatchEvent } from '@krikbuzz/types';
 
 export type MatchEventHandler = (matchId: string, event: WsMatchEvent) => void;
@@ -50,8 +51,14 @@ export class RedisBallEventPublisher implements BallEventPublisher {
 
   constructor(redisUrlOrClients: string | RedisPubSubClients) {
     if (typeof redisUrlOrClients === 'string') {
-      this.pub = new Redis(redisUrlOrClients);
-      this.sub = new Redis(redisUrlOrClients);
+      this.pub = createRedisClient(
+        redisUrlOrClients,
+        'RedisBallEventPublisher:pub',
+      );
+      this.sub = createRedisClient(
+        redisUrlOrClients,
+        'RedisBallEventPublisher:sub',
+      );
       this.ownsClients = true;
     } else {
       this.pub = redisUrlOrClients.pub;
@@ -76,7 +83,20 @@ export class RedisBallEventPublisher implements BallEventPublisher {
         const isChat = parsed.type === 'chat' && typeof parsed.message === 'object';
         const isCommentary =
           parsed.type === 'commentary' && typeof parsed.commentary === 'object';
-        if (isBall || isBallUndone || isMatchState || isChat || isCommentary) {
+        const isVoiceCommentary =
+          parsed.type === 'voice_commentary' &&
+          typeof parsed.voiceCommentary === 'object';
+        const isLeaderboard =
+          parsed.type === 'leaderboard' && Array.isArray(parsed.leaderboard);
+        if (
+          isBall ||
+          isBallUndone ||
+          isMatchState ||
+          isChat ||
+          isCommentary ||
+          isVoiceCommentary ||
+          isLeaderboard
+        ) {
           const matchId =
             parsed.matchId || channel.slice(CHANNEL_PREFIX.length, -CHANNEL_SUFFIX.length);
           handler(matchId, parsed);

@@ -10,7 +10,8 @@
     "test": "vitest run",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "admin:create": "tsx src/scripts/create-admin.ts"
+    "admin:create": "tsx src/scripts/create-admin.ts",
+    "flags:seed": "tsx src/scripts/seed-flags.ts"
   },
   "dependencies": {
     "@krikbuzz/types": "*",

@@ -36,9 +36,14 @@ import {
   recordDelivery,
   toMatchDto,
   undoLastDelivery,
+  writeOutboxEvent,
 } from './cricketScoring.service';
 import type { BallEventPublisher } from './eventPublisher.service';
 import type { MatchSimulator } from './matchSimulator.service';
+import {
+  getLeaderboard,
+  scoreAllUnscoredOversInInnings,
+} from './prediction.service';
 import { resolveInningsTeams } from './scorecard.service';
 import { AppError } from '../utils/errors';
 
@@ -493,6 +498,17 @@ export async function completeAdminMatch(
       data: { status: InningsStatus.COMPLETED },
     });
 
+    const scored1 = await scoreAllUnscoredOversInInnings(matchId, 1, tx);
+    const scored2 = await scoreAllUnscoredOversInInnings(matchId, 2, tx);
+    if (scored1 + scored2 > 0) {
+      const leaderboard = await getLeaderboard(matchId, tx);
+      await writeOutboxEvent(tx, matchId, 'LEADERBOARD_UPDATED', {
+        type: 'leaderboard',
+        matchId,
+        leaderboard,
+      });
+    }
+
     const updated = await tx.match.update({
       where: { id: matchId },
       data: {
@@ -653,6 +669,20 @@ export async function completeCurrentInnings(
       where: { id: currentInnings.id },
       data: { status: InningsStatus.COMPLETED },
     });
+
+    const scoredCount = await scoreAllUnscoredOversInInnings(
+      matchId,
+      match.currentInnings,
+      tx,
+    );
+    if (scoredCount > 0) {
+      const leaderboard = await getLeaderboard(matchId, tx);
+      await writeOutboxEvent(tx, matchId, 'LEADERBOARD_UPDATED', {
+        type: 'leaderboard',
+        matchId,
+        leaderboard,
+      });
+    }
 
     await writeAuditLog(
       tx,
@@ -1095,7 +1125,10 @@ export async function recordManualBall(
 
   if (deps.commentaryService) {
     void deps.commentaryService
-      .generateAndPublishForBall(matchId, result.ball)
+      .generateAndPublishForBall(matchId, result.ball, {
+        inningsCompleted: result.innings.status === 'COMPLETED',
+        matchCompleted: result.match.status === 'COMPLETED',
+      })
       .catch((error) => {
         console.error('Manual ball commentary generation failed:', error);
       });
@@ -1217,7 +1250,10 @@ export async function correctLastBall(
 
   if (deps.commentaryService) {
     void deps.commentaryService
-      .generateAndPublishForBall(matchId, corrected.ball)
+      .generateAndPublishForBall(matchId, corrected.ball, {
+        inningsCompleted: corrected.innings.status === 'COMPLETED',
+        matchCompleted: corrected.match.status === 'COMPLETED',
+      })
       .catch((error) => {
         console.error('Corrected ball commentary generation failed:', error);
       });

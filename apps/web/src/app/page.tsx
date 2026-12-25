@@ -1,15 +1,21 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import type {
   BallCommentaryDto,
   BallDto,
   LeaderboardEntryDto,
   MatchDto,
+  WsBallEvent,
+  WsBallUndoneEvent,
+  WsCommentaryEvent,
+  WsLeaderboardEvent,
+  WsMatchStateEvent,
 } from '@krikbuzz/types';
 import { StitchIcon } from '@/components/StitchIcon';
 import { useAuth } from '@/hooks/useAuth';
+import { useMatchWebSocket } from '@/hooks/useMatchWebSocket';
 import {
   fetchLeaderboard,
   fetchMatchBalls,
@@ -78,6 +84,7 @@ export default function HomePage() {
   const { user } = useAuth();
   const [matches, setMatches] = useState<MatchDto[]>([]);
   const [recentBalls, setRecentBalls] = useState<BallDto[]>([]);
+  const [initialSeq, setInitialSeq] = useState<number>(0);
   const [commentaries, setCommentaries] = useState<BallCommentaryDto[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntryDto[]>([]);
   const [filter, setFilter] = useState<MatchFilter>('all');
@@ -96,6 +103,7 @@ export default function HomePage() {
         setMatches(matchesRes.matches);
 
         const featured =
+          matchesRes.matches.find((m) => m.status === 'LIVE') ??
           matchesRes.matches.find((m) => m.id === 'demo') ??
           matchesRes.matches[0];
 
@@ -108,6 +116,11 @@ export default function HomePage() {
           if (!active) {
             return;
           }
+          const maxSeq =
+            ballsRes.balls.length > 0
+              ? ballsRes.balls[ballsRes.balls.length - 1]!.seq
+              : 0;
+          setInitialSeq(maxSeq);
           setRecentBalls(ballsRes.balls.slice(-5));
           setCommentaries(commRes.commentaries.slice(-3).reverse());
           setLeaderboard(lbRes.leaderboard);
@@ -152,7 +165,86 @@ export default function HomePage() {
   }, [matches, filter]);
 
   const featuredMatch =
-    matches.find((m) => m.id === 'demo') ?? matches[0] ?? null;
+    matches.find((m) => m.status === 'LIVE') ??
+    matches.find((m) => m.id === 'demo') ??
+    matches[0] ??
+    null;
+
+  const upsertMatch = useCallback((updated: MatchDto) => {
+    setMatches((prev) =>
+      prev.map((m) => (m.id === updated.id ? updated : m)),
+    );
+  }, []);
+
+  const handleWsBall = useCallback(
+    (event: WsBallEvent) => {
+      upsertMatch(event.match);
+      setRecentBalls((prev) => {
+        if (prev.some((b) => b.seq === event.ball.seq)) {
+          return prev;
+        }
+        return [...prev, event.ball]
+          .sort((a, b) => a.seq - b.seq)
+          .slice(-5);
+      });
+    },
+    [upsertMatch],
+  );
+
+  const handleWsBallUndone = useCallback(
+    (event: WsBallUndoneEvent) => {
+      upsertMatch(event.match);
+      setRecentBalls((prev) =>
+        prev.filter((b) => b.seq !== event.undoneSeq),
+      );
+    },
+    [upsertMatch],
+  );
+
+  const handleWsMatchState = useCallback(
+    (event: WsMatchStateEvent) => {
+      upsertMatch(event.match);
+    },
+    [upsertMatch],
+  );
+
+  const handleWsCommentary = useCallback((event: WsCommentaryEvent) => {
+    setCommentaries((prev) => {
+      if (prev.some((c) => c.seq === event.seq)) {
+        return prev;
+      }
+      return [event.commentary, ...prev].slice(0, 3);
+    });
+  }, []);
+
+  const handleWsLeaderboard = useCallback((event: WsLeaderboardEvent) => {
+    setLeaderboard(event.leaderboard);
+  }, []);
+
+  useMatchWebSocket({
+    matchId: featuredMatch?.id ?? '',
+    initialSeq,
+    enabled: !loading && featuredMatch !== null,
+    onBall: handleWsBall,
+    onBallUndone: handleWsBallUndone,
+    onMatchState: handleWsMatchState,
+    onCommentary: handleWsCommentary,
+    onLeaderboard: handleWsLeaderboard,
+  });
+
+  useEffect(() => {
+    if (loading) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void fetchMatches()
+        .then((res) => {
+          setMatches(res.matches);
+        })
+        .catch(() => undefined);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [loading]);
   const featuredInnings = featuredMatch
     ? featuredMatch.innings.find(
         (i) => i.inningsNumber === featuredMatch.currentInnings,

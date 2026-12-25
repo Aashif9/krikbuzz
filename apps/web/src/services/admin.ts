@@ -2,6 +2,9 @@ import type {
   AdminDashboardResponse,
   AdminMatchResponse,
   AdminMatchesResponse,
+  AiControlStatusResponse,
+  AiMetricsResponse,
+  AiSettingsDto,
   AssignMatchTeamsRequest,
   CompleteMatchRequest,
   CorrectLastBallRequest,
@@ -21,6 +24,7 @@ import type {
   TeamsResponse,
   UndoLastBallResponse,
   UpdateAdminMatchRequest,
+  UpdateAiSettingsRequest,
   UpdateMatchSquadRequest,
   UpdateMatchTossRequest,
   UpdatePlayerRequest,
@@ -30,6 +34,23 @@ import { apiRequest } from './apiClient';
 
 export async function fetchSimulatorStatus(): Promise<SimulatorStatusResponse> {
   return apiRequest<SimulatorStatusResponse>('/api/admin/simulator');
+}
+
+export async function fetchAiControlStatus(): Promise<AiControlStatusResponse> {
+  return apiRequest<AiControlStatusResponse>('/api/admin/ai/status');
+}
+
+export async function updateAiSettings(
+  payload: UpdateAiSettingsRequest,
+): Promise<{ settings: AiSettingsDto }> {
+  return apiRequest<{ settings: AiSettingsDto }>('/api/admin/ai/settings', {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export async function fetchAiMetrics(): Promise<AiMetricsResponse> {
+  return apiRequest<AiMetricsResponse>('/api/admin/ai/metrics');
 }
 
 export async function startSimulator(): Promise<SimulatorStatusResponse> {

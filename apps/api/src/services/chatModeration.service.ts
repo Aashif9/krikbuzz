@@ -1,5 +1,18 @@
-import { env } from '../config/env';
+import type { AiProviderId } from '@krikbuzz/types';
 import { AppError } from '../utils/errors';
+import {
+  sharedAiControlService,
+  type AiControlService,
+} from './aiControl.service';
+import {
+  GeminiAiProvider,
+  RoutingAiProvider,
+  type AiProvider,
+} from './aiProvider.service';
+import {
+  sharedAiWorkloadManager,
+  type AiWorkloadManager,
+} from './aiWorkloadManager.service';
 
 export interface ModerationDecision {
   allowed: boolean;
@@ -8,103 +21,90 @@ export interface ModerationDecision {
 
 export interface ChatModerationOptions {
   apiKey?: string;
+  provider?: AiProviderId;
   model?: string;
   timeoutMs?: number;
   fetchFn?: typeof fetch;
+  workloadManager?: AiWorkloadManager;
+  aiProvider?: AiProvider;
+  aiControlService?: AiControlService;
 }
 
-const MODERATION_TIMEOUT_MS = 5000;
+const MODERATION_TIMEOUT_MS = 12000;
 
 export async function moderateChatMessage(
   text: string,
   options: ChatModerationOptions = {},
 ): Promise<ModerationDecision> {
-  const apiKey = options.apiKey ?? env.geminiApiKey;
-  if (!apiKey) {
-    // Fail closed: never silently approve messages if moderation is unconfigured.
-    throw new AppError(503, 'Chat moderation service is temporarily unavailable');
+  const aiControlService = options.aiControlService ?? sharedAiControlService;
+  const settings = await aiControlService.getSettings();
+
+  if (!options.apiKey && !options.aiProvider) {
+    if (!settings.masterEnabled || !settings.chatModerationEnabled) {
+      throw new AppError(
+        503,
+        'Chat moderation is disabled by administrator',
+      );
+    }
   }
 
-  const model = options.model ?? env.geminiModel;
+  const providerId: AiProviderId =
+    options.provider ?? (options.apiKey ? 'GEMINI' : settings.moderationProvider);
+  const model = options.model ?? settings.moderationModel;
   const timeoutMs = options.timeoutMs ?? MODERATION_TIMEOUT_MS;
-  const fetchFn = options.fetchFn ?? fetch;
+  const workloadManager = options.workloadManager ?? sharedAiWorkloadManager;
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const aiProvider: AiProvider =
+    options.aiProvider ??
+    (options.apiKey !== undefined || options.fetchFn !== undefined
+      ? new GeminiAiProvider({
+          apiKey: options.apiKey,
+          model,
+          fetchFn: options.fetchFn,
+          workloadManager,
+        })
+      : new RoutingAiProvider({ workloadManager }));
 
-  let response: Response;
+  const prompt = [
+    'You are a strict content moderator for a live cricket fan chat.',
+    'Classify whether the following message is safe to display.',
+    'Block hate speech, slurs, harassment, threats, explicit sexual content, or severe profanity/abuse.',
+    'Allow normal cricket banter and excitement.',
+    'Respond with JSON only: {"allowed": boolean, "reason": string}.',
+    `Message: ${JSON.stringify(text)}`,
+  ].join('\n');
+
   try {
-    response = await fetchFn(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      signal: AbortSignal.timeout(timeoutMs),
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: [
-                  'You are a strict content moderator for a live cricket fan chat.',
-                  'Classify whether the following message is safe to display.',
-                  'Block hate speech, slurs, harassment, threats, explicit sexual content, or severe profanity/abuse.',
-                  'Allow normal cricket banter and excitement.',
-                  'Respond with JSON only: {"allowed": boolean, "reason": string}.',
-                  `Message: ${JSON.stringify(text)}`,
-                ].join('\n'),
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-        },
-      }),
+    const rawText = await aiProvider.generateText({
+      prompt,
+      temperature: 0,
+      responseMimeType: 'application/json',
+      timeoutMs,
+      feature: 'CHAT_MODERATION',
+      provider: providerId,
+      model,
     });
+
+    let decision: unknown;
+    try {
+      decision = JSON.parse(rawText);
+    } catch {
+      throw new AppError(503, 'Chat moderation service is temporarily unavailable');
+    }
+
+    if (
+      typeof decision !== 'object' ||
+      decision === null ||
+      typeof (decision as ModerationDecision).allowed !== 'boolean'
+    ) {
+      throw new AppError(503, 'Chat moderation service is temporarily unavailable');
+    }
+
+    return decision as ModerationDecision;
   } catch (error) {
-    console.error('Chat moderation request failed:', error);
+    if (error instanceof AppError && error.statusCode === 422) {
+      throw error;
+    }
     throw new AppError(503, 'Chat moderation service is temporarily unavailable');
   }
-
-  if (!response.ok) {
-    console.error(`Chat moderation provider returned HTTP ${response.status}`);
-    throw new AppError(503, 'Chat moderation service is temporarily unavailable');
-  }
-
-  let payload: {
-    candidates?: Array<{
-      content?: { parts?: Array<{ text?: string }> };
-    }>;
-  };
-
-  try {
-    payload = (await response.json()) as typeof payload;
-  } catch {
-    throw new AppError(503, 'Chat moderation service is temporarily unavailable');
-  }
-
-  const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    throw new AppError(503, 'Chat moderation service is temporarily unavailable');
-  }
-
-  let decision: unknown;
-  try {
-    decision = JSON.parse(rawText);
-  } catch {
-    throw new AppError(503, 'Chat moderation service is temporarily unavailable');
-  }
-
-  if (
-    typeof decision !== 'object' ||
-    decision === null ||
-    typeof (decision as ModerationDecision).allowed !== 'boolean'
-  ) {
-    throw new AppError(503, 'Chat moderation service is temporarily unavailable');
-  }
-
-  return decision as ModerationDecision;
 }

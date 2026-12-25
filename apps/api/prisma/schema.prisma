@@ -139,6 +139,7 @@ model Match {
   predictions    Prediction[]
   chatMessages   ChatMessage[]
   commentaries   BallCommentary[]
+  voiceCommentaries VoiceCommentary[]
   auditLogs      MatchAuditLog[]
 
   @@map("matches")
@@ -241,6 +242,8 @@ model PredictionScore {
   id           String     @id @default(uuid())
   predictionId String     @unique @map("prediction_id")
   points       Int
+  actualRuns   Int?       @map("actual_runs")
+  actualBucket String?    @map("actual_bucket")
   scoredAt     DateTime   @default(now()) @map("scored_at")
   prediction   Prediction @relation(fields: [predictionId], references: [id], onDelete: Cascade)
 
@@ -273,6 +276,23 @@ model BallCommentary {
   @@map("ball_commentaries")
 }
 
+model VoiceCommentary {
+  id          String   @id @default(uuid())
+  matchId     String   @map("match_id")
+  innings     Int
+  seq         Int
+  text        String
+  audioKey    String   @map("audio_key")
+  audioUrl    String   @map("audio_url")
+  audioFormat String   @map("audio_format")
+  createdAt   DateTime @default(now()) @map("created_at")
+  match       Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, innings, seq])
+  @@index([matchId, seq])
+  @@map("voice_commentaries")
+}
+
 model MatchAuditLog {
   id        String   @id @default(uuid())
   matchId   String   @map("match_id")
@@ -300,4 +320,50 @@ model OutboxEvent {
   @@index([publishedAt, nextRetryAt, createdAt])
   @@index([aggregateId, createdAt])
   @@map("outbox_events")
+}
+
+model CountryFlag {
+  id        String   @id
+  name      String   @unique
+  code      String   @unique
+  mimeType  String   @map("mime_type")
+  data      Bytes
+  fileName  String   @map("file_name")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("country_flags")
+}
+
+model AiSettings {
+  id                    String   @id @default("default")
+  masterEnabled         Boolean  @default(true) @map("master_enabled")
+  commentaryEnabled     Boolean  @default(true) @map("commentary_enabled")
+  commentaryProvider    String   @default("GEMINI") @map("commentary_provider")
+  commentaryModel       String   @default("gemini-3.5-flash-lite") @map("commentary_model")
+  askMatchEnabled       Boolean  @default(true) @map("ask_match_enabled")
+  askMatchProvider      String   @default("GEMINI") @map("ask_match_provider")
+  askMatchModel         String   @default("gemini-3.5-flash-lite") @map("ask_match_model")
+  chatModerationEnabled Boolean  @default(true) @map("chat_moderation_enabled")
+  allowUnmoderatedChat  Boolean  @default(false) @map("allow_unmoderated_chat")
+  moderationProvider    String   @default("GEMINI") @map("moderation_provider")
+  moderationModel       String   @default("gemini-3.5-flash-lite") @map("moderation_model")
+  voiceEnabled          Boolean  @default(false) @map("voice_enabled")
+  ttsProvider           String   @default("GOOGLE_TTS") @map("tts_provider")
+  ttsVoice              String   @default("en-IN-Neural2-B") @map("tts_voice")
+  ttsLanguage           String   @default("en-IN") @map("tts_language")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+  updatedBy             String?  @map("updated_by")
+
+  @@map("ai_settings")
+}
+
+model AiConfigAuditLog {
+  id        String   @id @default(uuid())
+  adminId   String?  @map("admin_id")
+  action    String
+  details   String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("ai_config_audit_logs")
 }

@@ -428,6 +428,8 @@ export interface WsBallEvent {
 
 export type PredictionBucket = '0-5' | '6-10' | '11+';
 
+export type PredictionStatus = 'OPEN' | 'LOCKED' | 'SCORED';
+
 export interface SubmitPredictionRequest {
   innings: number;
   over: number;
@@ -444,14 +446,38 @@ export interface PredictionDto {
   submittedAt: string;
 }
 
+export interface PredictionWithStatusDto extends PredictionDto {
+  status: PredictionStatus;
+  actualRuns: number | null;
+  actualBucket: PredictionBucket | null;
+  points: number | null;
+  scoredAt: string | null;
+}
+
 export interface SubmitPredictionResponse {
   prediction: PredictionDto;
 }
 
+export interface MatchPredictionsResponse {
+  predictions: PredictionWithStatusDto[];
+}
+
+export interface PredictionOverStatusResponse {
+  matchId: string;
+  innings: number;
+  over: number;
+  status: PredictionStatus;
+  actualRuns: number | null;
+  actualBucket: PredictionBucket | null;
+}
+
 export interface LeaderboardEntryDto {
+  rank: number;
   userId: string;
   name: string;
   totalPoints: number;
+  totalPredictions: number;
+  correctPredictions: number;
   predictionsScored: number;
 }
 
@@ -511,14 +537,23 @@ export interface OutboxDiagnosticsResponse {
   };
 }
 
+export interface WsLeaderboardEvent {
+  eventId?: string;
+  type: 'leaderboard';
+  matchId: string;
+  leaderboard: LeaderboardEntryDto[];
+}
+
 export type WsMatchEvent =
   | WsBallEvent
   | WsBallUndoneEvent
   | WsMatchStateEvent
   | WsChatEvent
-  | WsCommentaryEvent;
+  | WsCommentaryEvent
+  | WsVoiceCommentaryEvent
+  | WsLeaderboardEvent;
 
-export type CommentarySource = 'GEMINI' | 'FALLBACK';
+export type CommentarySource = 'GEMINI' | 'GROQ' | 'OPENROUTER' | 'BEDROCK' | 'FALLBACK';
 
 export interface BallCommentaryDto {
   id: string;
@@ -536,6 +571,35 @@ export interface WsCommentaryEvent {
   commentary: BallCommentaryDto;
 }
 
+export type VoiceCommentaryAudioFormat = 'MP3' | 'OGG_OPUS' | 'LINEAR16';
+
+export interface VoiceCommentaryDto {
+  id: string;
+  matchId: string;
+  innings: number;
+  seq: number;
+  text: string;
+  audioUrl: string;
+  audioFormat: VoiceCommentaryAudioFormat;
+  createdAt: string;
+}
+
+export interface WsVoiceCommentaryEvent {
+  eventId?: string;
+  type: 'voice_commentary';
+  matchId: string;
+  innings: number;
+  seq: number;
+  text: string;
+  audioUrl: string;
+  createdAt: string;
+  voiceCommentary: VoiceCommentaryDto;
+}
+
+export interface MatchVoiceCommentaryResponse {
+  voiceCommentaries: VoiceCommentaryDto[];
+}
+
 export interface AskMatchRequest {
   question: string;
 }
@@ -551,4 +615,145 @@ export interface MatchCommentaryResponse {
 export interface SimulatorStatusResponse {
   matchId: string;
   running: boolean;
+}
+
+export type AiProviderId = 'GEMINI' | 'GROQ' | 'OPENROUTER' | 'BEDROCK';
+
+export type TtsProviderId = 'GOOGLE_TTS';
+
+export type AiFeatureStatus =
+  | 'ENABLED'
+  | 'DISABLED'
+  | 'ACTIVE'
+  | 'WAITING_FOR_VIEWERS'
+  | 'NOT_CONFIGURED'
+  | 'PROVIDER_ERROR';
+
+export interface AiSettingsDto {
+  masterEnabled: boolean;
+  commentaryEnabled: boolean;
+  commentaryProvider: AiProviderId;
+  commentaryModel: string;
+  askMatchEnabled: boolean;
+  askMatchProvider: AiProviderId;
+  askMatchModel: string;
+  chatModerationEnabled: boolean;
+  allowUnmoderatedChat: boolean;
+  moderationProvider: AiProviderId;
+  moderationModel: string;
+  voiceEnabled: boolean;
+  ttsProvider: TtsProviderId;
+  ttsVoice: string;
+  ttsLanguage: string;
+  updatedAt: string;
+  updatedBy: string | null;
+}
+
+export type UpdateAiSettingsRequest = Partial<
+  Omit<AiSettingsDto, 'updatedAt' | 'updatedBy'>
+>;
+
+export interface AiProviderCatalogEntry {
+  id: AiProviderId;
+  name: string;
+  configured: boolean;
+  models: string[];
+}
+
+export interface TtsVoiceOption {
+  name: string;
+  languageCode: string;
+  label: string;
+}
+
+export interface TtsProviderCatalogEntry {
+  id: TtsProviderId;
+  name: string;
+  configured: boolean;
+  voices: TtsVoiceOption[];
+}
+
+export interface AiFeatureOperationalStatus {
+  configured: boolean;
+  effectiveEnabled: boolean;
+  status: AiFeatureStatus;
+  requests: number;
+  successes: number;
+  failures: number;
+  avgLatencyMs: number;
+  queueDepth: number;
+  activeCount: number;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  lastErrorAt: string | null;
+}
+
+export interface VoiceOperationalStatus extends AiFeatureOperationalStatus {
+  audioCount: number;
+  storageStatus: 'OK' | 'UNAVAILABLE';
+}
+
+export interface AiControlStatusResponse {
+  settings: AiSettingsDto;
+  providers: AiProviderCatalogEntry[];
+  ttsProviders: TtsProviderCatalogEntry[];
+  viewers: {
+    totalActiveViewers: number;
+    byMatch: Record<string, number>;
+  };
+  features: {
+    master: {
+      effectiveEnabled: boolean;
+      status: AiFeatureStatus;
+    };
+    commentary: AiFeatureOperationalStatus;
+    askMatch: AiFeatureOperationalStatus;
+    chatModeration: AiFeatureOperationalStatus;
+    voice: VoiceOperationalStatus;
+  };
+}
+
+export interface AiMetricsResponse {
+  viewers: {
+    totalActiveViewers: number;
+    byMatch: Record<string, number>;
+  };
+  workload: {
+    globalActive: number;
+    globalQueueDepth: number;
+    byFeature: Record<
+      string,
+      {
+        requests: number;
+        successes: number;
+        failures: number;
+        retries: number;
+        droppedStale: number;
+        avgLatencyMs: number;
+        activeCount: number;
+        queueDepth: number;
+        lastSuccessAt: string | null;
+        lastError: string | null;
+        lastErrorAt: string | null;
+      }
+    >;
+  };
+  tts: {
+    requests: number;
+    successes: number;
+    failures: number;
+    audioCount: number;
+    storageStatus: 'OK' | 'UNAVAILABLE';
+    lastSuccessAt: string | null;
+    lastError: string | null;
+    lastErrorAt: string | null;
+  };
+}
+
+export interface AiConfigAuditLogDto {
+  id: string;
+  adminId: string | null;
+  action: string;
+  details: string;
+  createdAt: string;
 }

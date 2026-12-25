@@ -2,16 +2,26 @@ import http from 'node:http';
 import { createApp } from './app';
 import { env } from './config/env';
 import { prisma } from './config/prisma';
+import { sharedAiWorkloadManager } from './services/aiWorkloadManager.service';
 import { CommentaryService } from './services/commentary.service';
 import { createBallEventPublisher } from './services/eventPublisher.service';
 import { MatchSimulator } from './services/matchSimulator.service';
 import { OutboxWorker } from './services/outboxWorker.service';
 import { createRateLimiter } from './services/rateLimiter.service';
+import { VoiceCommentaryService } from './services/voiceCommentary.service';
 import { MatchWebSocketHub } from './services/wsHub.service';
 
 const publisher = createBallEventPublisher(env.redisUrl);
 const rateLimiter = createRateLimiter(env.redisUrl);
-const commentaryService = new CommentaryService({ publisher });
+const voiceCommentaryService = new VoiceCommentaryService({
+  publisher,
+  redisUrl: env.redisUrl,
+});
+const commentaryService = new CommentaryService({
+  publisher,
+  voiceCommentaryService,
+  redisUrl: env.redisUrl,
+});
 const outboxWorker = new OutboxWorker({ publisher });
 const simulator = new MatchSimulator({
   publisher,
@@ -27,11 +37,15 @@ const app = createApp({
   simulator,
   publisher,
   commentaryService,
+  voiceCommentaryService,
   outboxWorker,
 });
 
 const server = http.createServer(app);
-const wsHub = new MatchWebSocketHub(server, publisher);
+const wsHub = new MatchWebSocketHub(server, publisher, {
+  onFirstViewerJoined: (matchId) => commentaryService.onFirstViewerJoined(matchId),
+  onLastViewerLeft: (matchId) => commentaryService.onLastViewerLeft(matchId),
+});
 
 server.listen(env.port, () => {
   console.log(`Krikbuzz Live API listening on http://localhost:${env.port}`);
@@ -46,6 +60,9 @@ async function shutdown(signal: string): Promise<void> {
   await simulator.stop();
   await outboxWorker.stop();
   await wsHub.close();
+  await commentaryService.close();
+  await voiceCommentaryService.close();
+  await sharedAiWorkloadManager.close();
   await rateLimiter.close();
   await publisher.close();
   server.close(async () => {

@@ -107,7 +107,7 @@ export function AdminMatchesManager({ onDataChanged }: AdminMatchesManagerProps)
   const [resultText, setResultText] = useState('');
   const [forceComplete, setForceComplete] = useState(false);
 
-  const loadMatches = useCallback(async (targetPage = page) => {
+  const loadMatches = useCallback(async (targetPage = 1) => {
     setLoading(true);
     setErrorMsg(null);
     try {
@@ -122,7 +122,7 @@ export function AdminMatchesManager({ onDataChanged }: AdminMatchesManagerProps)
     } finally {
       setLoading(false);
     }
-  }, [page]);
+  }, []);
 
   useEffect(() => {
     void loadMatches(1);
@@ -1034,7 +1034,7 @@ export function AdminMatchesManager({ onDataChanged }: AdminMatchesManagerProps)
           <div className="flex gap-2">
             <button
               type="button"
-              disabled={page <= 1}
+              disabled={loading || page <= 1}
               onClick={() => void loadMatches(page - 1)}
               className="rounded border border-light-outline px-3 py-1 font-semibold disabled:opacity-50"
             >
@@ -1042,7 +1042,7 @@ export function AdminMatchesManager({ onDataChanged }: AdminMatchesManagerProps)
             </button>
             <button
               type="button"
-              disabled={page >= totalPages}
+              disabled={loading || page >= totalPages}
               onClick={() => void loadMatches(page + 1)}
               className="rounded border border-light-outline px-3 py-1 font-semibold disabled:opacity-50"
             >

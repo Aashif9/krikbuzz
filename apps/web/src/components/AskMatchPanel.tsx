@@ -8,15 +8,31 @@ interface AskMatchPanelProps {
   matchId: string;
 }
 
+interface QaHistoryEntry {
+  question: string;
+  answer: string;
+  askedAt: string;
+}
+
 const SUGGESTED_QUESTIONS = [
-  'How many runs has the team scored?',
+  'What is the current score?',
+  'Who is batting right now?',
+  'How many runs are needed to win?',
   'What is the current run rate?',
-  'How many wickets have fallen?',
+  'Who scored the most runs?',
+  'Who took the most wickets?',
+  'How many runs were scored in the last over?',
+  'What is the required run rate?',
+  'How many wickets are remaining?',
+  'What happened in the previous over?',
+  'How is the batting team performing?',
+  'What is the current match situation?',
 ];
 
 export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState<string | null>(null);
+  const [history, setHistory] = useState<QaHistoryEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -32,6 +48,17 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
     try {
       const res = await askMatch(matchId, trimmed);
       setAnswer(res.answer);
+      setHistory((prev) => [
+        {
+          question: trimmed,
+          answer: res.answer,
+          askedAt: new Date().toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        },
+        ...prev.slice(0, 9),
+      ]);
     } catch (err) {
       setErrorMsg(
         err instanceof ApiError
@@ -89,7 +116,7 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           maxLength={300}
-          placeholder="Ask about score, overs, wickets, run rate..."
+          placeholder="Ask about score, batters, bowlers, run rate..."
           disabled={loading}
           className="flex-1 rounded border border-light-outline bg-light-surface px-3.5 py-2.5 text-sm text-light-on-surface placeholder:text-light-on-surface-muted focus:border-light-primary focus:outline-none dark:border-outline dark:bg-surface dark:text-on-surface dark:placeholder:text-on-surface-muted dark:focus:border-primary"
         />
@@ -117,6 +144,32 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
         <p role="alert" className="rounded bg-light-error-container px-3 py-2 text-xs font-semibold text-light-on-error-container dark:bg-error-container dark:text-on-error-container">
           {errorMsg}
         </p>
+      )}
+
+      {history.length > 1 && (
+        <div className="space-y-2 border-t border-light-outline pt-3 dark:border-outline">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-light-on-surface-muted dark:text-on-surface-muted">
+            Session Q&amp;A History
+          </p>
+          <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
+            {history.slice(1).map((item, idx) => (
+              <div
+                key={`${item.askedAt}-${idx}`}
+                className="rounded border border-light-outline bg-light-surface p-2.5 text-xs dark:border-outline dark:bg-surface"
+              >
+                <div className="flex items-center justify-between gap-2 font-semibold text-light-on-surface dark:text-on-surface">
+                  <span>{item.question}</span>
+                  <span className="font-mono text-[10px] text-light-on-surface-muted">
+                    {item.askedAt}
+                  </span>
+                </div>
+                <p className="mt-1 text-light-on-surface-muted dark:text-on-surface-muted">
+                  {item.answer}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
     </section>
   );

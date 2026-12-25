@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { WsBallEvent, WsMatchEvent } from '@krikbuzz/types';
+import { sharedAiControlService, type AiControlService } from './aiControl.service';
 import { getBallsSince, getMatchById } from './cricketScoring.service';
 import type { BallEventPublisher } from './eventPublisher.service';
 
@@ -8,21 +10,29 @@ const HEARTBEAT_INTERVAL_MS = 30000;
 const WS_CLOSE_POLICY_VIOLATION = 1008;
 
 interface ClientConnection {
+  connectionId: string;
   ws: WebSocket;
   matchId: string;
   isReplaying: boolean;
   buffer: WsBallEvent[];
   lastDeliveredSeq: number;
   isAlive: boolean;
+  removed: boolean;
 }
 
 export interface MatchWebSocketHubOptions {
   heartbeatIntervalMs?: number;
+  aiControlService?: AiControlService;
+  onFirstViewerJoined?: (matchId: string) => void | Promise<void>;
+  onLastViewerLeft?: (matchId: string) => void | Promise<void>;
 }
 
 export class MatchWebSocketHub {
   private readonly wss: WebSocketServer;
   private readonly publisher: BallEventPublisher;
+  private readonly aiControlService: AiControlService;
+  private readonly onFirstViewerJoined?: (matchId: string) => void | Promise<void>;
+  private readonly onLastViewerLeft?: (matchId: string) => void | Promise<void>;
   private readonly connectionsByMatch = new Map<string, Set<ClientConnection>>();
   private readonly heartbeatTimer: NodeJS.Timeout;
   private unsubscribePromise: Promise<() => Promise<void>> | null = null;
@@ -33,6 +43,9 @@ export class MatchWebSocketHub {
     options: MatchWebSocketHubOptions = {},
   ) {
     this.publisher = publisher;
+    this.aiControlService = options.aiControlService ?? sharedAiControlService;
+    this.onFirstViewerJoined = options.onFirstViewerJoined;
+    this.onLastViewerLeft = options.onLastViewerLeft;
     this.wss = new WebSocketServer({ noServer: true });
 
     server.on('upgrade', (req, socket, head) => {
@@ -74,6 +87,11 @@ export class MatchWebSocketHub {
 
     for (const clients of this.connectionsByMatch.values()) {
       for (const client of clients) {
+        this.aiControlService.viewerRegistry.unregisterViewer(
+          client.matchId,
+          client.connectionId,
+        );
+        client.removed = true;
         client.ws.terminate();
       }
     }
@@ -110,12 +128,14 @@ export class MatchWebSocketHub {
     }
 
     const client: ClientConnection = {
+      connectionId: randomUUID(),
       ws,
       matchId,
       isReplaying: true,
       buffer: [],
       lastDeliveredSeq: since,
       isAlive: true,
+      removed: false,
     };
 
     // Register before querying the database so live events during replay are buffered, not lost.
@@ -219,7 +239,9 @@ export class MatchWebSocketHub {
       if (
         event.type === 'chat' ||
         event.type === 'commentary' ||
-        event.type === 'match_state'
+        event.type === 'voice_commentary' ||
+        event.type === 'match_state' ||
+        event.type === 'leaderboard'
       ) {
         this.sendEvent(client.ws, event);
         continue;
@@ -250,16 +272,36 @@ export class MatchWebSocketHub {
       this.connectionsByMatch.set(client.matchId, clients);
     }
     clients.add(client);
+
+    const { isFirstViewer } = this.aiControlService.viewerRegistry.registerViewer(
+      client.matchId,
+      client.connectionId,
+    );
+    if (isFirstViewer && this.onFirstViewerJoined) {
+      void Promise.resolve(this.onFirstViewerJoined(client.matchId)).catch(() => undefined);
+    }
   }
 
   private removeClient(client: ClientConnection): void {
-    const clients = this.connectionsByMatch.get(client.matchId);
-    if (!clients) {
+    if (client.removed) {
       return;
     }
-    clients.delete(client);
-    if (clients.size === 0) {
-      this.connectionsByMatch.delete(client.matchId);
+    client.removed = true;
+
+    const clients = this.connectionsByMatch.get(client.matchId);
+    if (clients) {
+      clients.delete(client);
+      if (clients.size === 0) {
+        this.connectionsByMatch.delete(client.matchId);
+      }
+    }
+
+    const { wasLastViewer } = this.aiControlService.viewerRegistry.unregisterViewer(
+      client.matchId,
+      client.connectionId,
+    );
+    if (wasLastViewer && this.onLastViewerLeft) {
+      void Promise.resolve(this.onLastViewerLeft(client.matchId)).catch(() => undefined);
     }
   }
 

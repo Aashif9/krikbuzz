@@ -4,8 +4,10 @@ import type {
   LeaderboardResponse,
   MatchBallsResponse,
   MatchCommentaryResponse,
+  MatchPredictionsResponse,
   MatchScorecardResponse,
   MatchesResponse,
+  PredictionOverStatusResponse,
   SubmitPredictionRequest,
   SubmitPredictionResponse,
 } from '@krikbuzz/types';
@@ -50,6 +52,33 @@ export async function submitPrediction(
       method: 'POST',
       body: input,
     },
+  );
+}
+
+export async function fetchMyPredictions(
+  matchId: string,
+  filters?: { innings?: number; over?: number },
+): Promise<MatchPredictionsResponse> {
+  const params = new URLSearchParams();
+  if (filters?.innings !== undefined) {
+    params.set('innings', String(filters.innings));
+  }
+  if (filters?.over !== undefined) {
+    params.set('over', String(filters.over));
+  }
+  const qs = params.toString();
+  return apiRequest<MatchPredictionsResponse>(
+    `/api/matches/${encodeURIComponent(matchId)}/predictions${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export async function fetchPredictionOverStatus(
+  matchId: string,
+  innings: number,
+  over: number,
+): Promise<PredictionOverStatusResponse> {
+  return apiRequest<PredictionOverStatusResponse>(
+    `/api/matches/${encodeURIComponent(matchId)}/predictions/status?innings=${innings}&over=${over}`,
   );
 }
 

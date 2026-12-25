@@ -6,6 +6,7 @@ import type {
   AdminDashboardResponse,
   SimulatorStatusResponse,
 } from '@krikbuzz/types';
+import { AdminAiControlCentre } from '@/components/AdminAiControlCentre';
 import { AdminMatchesManager } from '@/components/AdminMatchesManager';
 import { AdminTeamsManager } from '@/components/AdminTeamsManager';
 import { useAuth } from '@/hooks/useAuth';
@@ -17,7 +18,7 @@ import {
 } from '@/services/admin';
 import { ApiError } from '@/services/apiClient';
 
-type AdminSection = 'overview' | 'matches' | 'teams' | 'simulator';
+type AdminSection = 'overview' | 'ai' | 'matches' | 'teams' | 'simulator';
 
 export default function AdminPage() {
   const { user, loading: authLoading } = useAuth();
@@ -136,6 +137,7 @@ export default function AdminPage() {
             {(
               [
                 { id: 'overview', label: 'Overview' },
+                { id: 'ai', label: 'AI Control Centre' },
                 { id: 'matches', label: 'Matches & Scoring' },
                 { id: 'teams', label: 'Teams & Players' },
                 { id: 'simulator', label: 'Demo Simulator' },
@@ -257,6 +259,8 @@ export default function AdminPage() {
           <AdminMatchesManager onDataChanged={() => void loadAdminOverview()} />
         </div>
       )}
+
+      {activeSection === 'ai' && <AdminAiControlCentre />}
 
       {activeSection === 'matches' && (
         <AdminMatchesManager onDataChanged={() => void loadAdminOverview()} />

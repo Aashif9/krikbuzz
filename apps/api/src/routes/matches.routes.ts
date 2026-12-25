@@ -3,8 +3,12 @@ import { z } from 'zod';
 import { authenticate } from '../middleware/authenticate';
 import { authorize } from '../middleware/authorize';
 import { askMatchSchema } from '../modules/ai/ask.validation';
-import { sendChatSchema } from '../modules/chat/chat.validation';
-import { submitPredictionSchema } from '../modules/predictions/prediction.validation';
+import { getChatQuerySchema, sendChatSchema } from '../modules/chat/chat.validation';
+import {
+  getPredictionsQuerySchema,
+  getPredictionStatusQuerySchema,
+  submitPredictionSchema,
+} from '../modules/predictions/prediction.validation';
 import type { AiProvider } from '../services/aiProvider.service';
 import { askMatchQuestion } from '../services/askMatch.service';
 import {
@@ -14,9 +18,15 @@ import {
 } from '../services/chat.service';
 import { getBallsSince, listMatches } from '../services/cricketScoring.service';
 import { prisma } from '../config/prisma';
-import { getLeaderboard, submitPrediction } from '../services/prediction.service';
+import {
+  getFanPredictionsForMatch,
+  getLeaderboard,
+  getPredictionOverStatus,
+  submitPrediction,
+} from '../services/prediction.service';
 import { InMemorySlidingWindowRateLimiter } from '../services/rateLimiter.service';
 import { getMatchScorecard } from '../services/scorecard.service';
+import { VoiceCommentaryService } from '../services/voiceCommentary.service';
 import { AppError } from '../utils/errors';
 
 const sinceQuerySchema = z.object({
@@ -30,6 +40,7 @@ const sinceQuerySchema = z.object({
 export interface MatchesRouterOptions {
   chatDeps?: SendChatDependencies;
   aiProvider?: AiProvider;
+  voiceCommentaryService?: VoiceCommentaryService;
 }
 
 export function createMatchesRouter(options: MatchesRouterOptions = {}): Router {
@@ -37,6 +48,8 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
   const chatDeps: SendChatDependencies = options.chatDeps ?? {
     rateLimiter: new InMemorySlidingWindowRateLimiter(),
   };
+  const voiceService =
+    options.voiceCommentaryService ?? new VoiceCommentaryService();
 
   router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
     try {
@@ -111,6 +124,94 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
     },
   );
 
+  router.get(
+    '/:id/voice-commentary',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const voiceCommentaries = await voiceService.listForMatch(matchId);
+        res.status(200).json({ voiceCommentaries });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/:id/voice-commentary/:innings/:seq/audio',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        const innings = Number.parseInt(req.params.innings ?? '', 10);
+        const seq = Number.parseInt(req.params.seq ?? '', 10);
+        if (
+          !matchId ||
+          !Number.isInteger(innings) ||
+          innings < 1 ||
+          !Number.isInteger(seq) ||
+          seq < 1
+        ) {
+          throw new AppError(400, 'Invalid voice commentary parameters');
+        }
+
+        const audio = await voiceService.getAudio(matchId, innings, seq);
+        if (!audio) {
+          throw new AppError(404, 'Voice commentary audio not found');
+        }
+
+        res.setHeader('Content-Type', audio.mimeType);
+        res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+        res.status(200).send(audio.data);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/:id/predictions',
+    authenticate,
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+
+        const filters = getPredictionsQuerySchema.parse(req.query);
+        const predictions = await getFanPredictionsForMatch(
+          req.user!.userId,
+          matchId,
+          filters,
+        );
+        res.status(200).json({ predictions });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/:id/predictions/status',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+
+        const { innings, over } = getPredictionStatusQuerySchema.parse(req.query);
+        const status = await getPredictionOverStatus(matchId, innings, over);
+        res.status(200).json(status);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
   router.post(
     '/:id/predictions',
     authenticate,
@@ -157,7 +258,8 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
           throw new AppError(400, 'Match id is required');
         }
 
-        const messages = await listRecentChatMessages(matchId);
+        const { limit } = getChatQuerySchema.parse(req.query);
+        const messages = await listRecentChatMessages(matchId, limit);
         res.status(200).json({ messages });
       } catch (error) {
         next(error);
@@ -168,6 +270,7 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
   router.post(
     '/:id/chat',
     authenticate,
+    authorize('FAN'),
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const matchId = req.params.id?.trim();
@@ -196,6 +299,15 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
         const matchId = req.params.id?.trim();
         if (!matchId) {
           throw new AppError(400, 'Match id is required');
+        }
+
+        const rateKey = `ask:${req.user?.userId ?? req.ip ?? 'anonymous'}`;
+        const rateResult = await chatDeps.rateLimiter.consume(rateKey, 12, 60_000);
+        if (!rateResult.allowed) {
+          throw new AppError(
+            429,
+            'Too many questions asked. Please wait a moment before asking again.',
+          );
         }
 
         const { question } = askMatchSchema.parse(req.body);

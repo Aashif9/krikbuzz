@@ -12,7 +12,9 @@ import type {
   WsBallUndoneEvent,
   WsChatEvent,
   WsCommentaryEvent,
+  WsLeaderboardEvent,
   WsMatchStateEvent,
+  WsVoiceCommentaryEvent,
 } from '@krikbuzz/types';
 import {
   fetchChatMessages,
@@ -28,8 +30,11 @@ export interface UseMatchCentreResult {
   match: MatchDto | null;
   balls: BallDto[];
   commentariesBySeq: Record<number, BallCommentaryDto>;
+  latestVoiceEvent: WsVoiceCommentaryEvent | null;
   chatMessages: ChatMessageDto[];
   leaderboard: LeaderboardEntryDto[];
+  leaderboardLoading: boolean;
+  leaderboardError: string | null;
   scorecard: MatchScorecardResponse | null;
   loading: boolean;
   error: string | null;
@@ -47,8 +52,12 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
   const [commentariesBySeq, setCommentariesBySeq] = useState<
     Record<number, BallCommentaryDto>
   >({});
+  const [latestVoiceEvent, setLatestVoiceEvent] =
+    useState<WsVoiceCommentaryEvent | null>(null);
   const [chatMessages, setChatMessages] = useState<ChatMessageDto[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntryDto[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
+  const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
   const [scorecard, setScorecard] = useState<MatchScorecardResponse | null>(
     null,
   );
@@ -57,11 +66,17 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
   const [error, setError] = useState<string | null>(null);
 
   const refreshLeaderboard = useCallback(async () => {
+    setLeaderboardLoading(true);
     try {
       const res = await fetchLeaderboard(matchId);
       setLeaderboard(res.leaderboard);
-    } catch {
-      // Preserve existing leaderboard if a background refresh fails.
+      setLeaderboardError(null);
+    } catch (err) {
+      setLeaderboardError(
+        err instanceof Error ? err.message : 'Failed to load leaderboard.',
+      );
+    } finally {
+      setLeaderboardLoading(false);
     }
   }, [matchId]);
 
@@ -201,6 +216,19 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
     }));
   }, []);
 
+  const handleVoiceCommentary = useCallback((event: WsVoiceCommentaryEvent) => {
+    setLatestVoiceEvent(event);
+  }, []);
+
+  const handleLeaderboard = useCallback((event: WsLeaderboardEvent) => {
+    setLeaderboard(event.leaderboard);
+    setLeaderboardError(null);
+  }, []);
+
+  const handleWsReconnect = useCallback(() => {
+    void refreshLeaderboard();
+  }, [refreshLeaderboard]);
+
   const appendChatMessage = useCallback((message: ChatMessageDto) => {
     setChatMessages((prev) => {
       if (prev.some((m) => m.id === message.id)) {
@@ -247,6 +275,9 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
     onBallUndone: handleBallUndone,
     onMatchState: handleMatchState,
     onCommentary: handleCommentary,
+    onVoiceCommentary: handleVoiceCommentary,
+    onLeaderboard: handleLeaderboard,
+    onReconnect: handleWsReconnect,
     onChat: handleChat,
     onSequenceGap: handleSequenceGap,
   });
@@ -255,8 +286,11 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
     match,
     balls,
     commentariesBySeq,
+    latestVoiceEvent,
     chatMessages,
     leaderboard,
+    leaderboardLoading,
+    leaderboardError,
     scorecard,
     loading,
     error,

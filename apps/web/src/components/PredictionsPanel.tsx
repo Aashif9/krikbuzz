@@ -1,20 +1,22 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import type {
   BallDto,
   MatchDto,
   PredictionBucket,
-  PredictionDto,
+  PredictionStatus,
+  PredictionWithStatusDto,
 } from '@krikbuzz/types';
 import { useAuth } from '@/hooks/useAuth';
 import { ApiError } from '@/services/apiClient';
-import { submitPrediction } from '@/services/matches';
+import { fetchMyPredictions, submitPrediction } from '@/services/matches';
 
 interface PredictionsPanelProps {
   match: MatchDto;
   balls: BallDto[];
+  showHistory?: boolean;
 }
 
 const BUCKETS: Array<{ value: PredictionBucket; label: string; hint: string }> = [
@@ -23,36 +25,113 @@ const BUCKETS: Array<{ value: PredictionBucket; label: string; hint: string }> =
   { value: '11+', label: '11+ runs', hint: 'Big over' },
 ];
 
-export function PredictionsPanel({ match, balls }: PredictionsPanelProps) {
-  const { user } = useAuth();
-  const [selectedBucket, setSelectedBucket] = useState<PredictionBucket>('6-10');
-  const [submitting, setSubmitting] = useState(false);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [submittedByKey, setSubmittedByKey] = useState<
-    Record<string, PredictionDto>
-  >({});
-
+function computeNextOpenOver(
+  match: MatchDto,
+  balls: BallDto[],
+): number {
   const activeInnings =
     match.innings.find((inn) => inn.inningsNumber === match.currentInnings) ??
     match.innings[0];
   const legalBalls = activeInnings?.legalBalls ?? 0;
 
-  const hasOver1Started = balls.some(
-    (b) => b.innings === match.currentInnings && b.over === 1,
+  if (legalBalls % 6 === 0) {
+    const candidateOver = Math.floor(legalBalls / 6) + 1;
+    const candidateStarted = balls.some(
+      (b) => b.innings === match.currentInnings && b.over === candidateOver,
+    );
+    return candidateStarted ? candidateOver + 1 : candidateOver;
+  }
+
+  return Math.floor(legalBalls / 6) + 2;
+}
+
+function StatusBadge({ status }: { status: PredictionStatus }) {
+  if (status === 'SCORED') {
+    return (
+      <span className="inline-flex items-center rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide bg-light-primary-container text-light-on-primary-container dark:bg-primary-container dark:text-on-primary-container">
+        Scored
+      </span>
+    );
+  }
+  if (status === 'LOCKED') {
+    return (
+      <span className="inline-flex items-center rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide bg-light-warning-container text-light-on-warning-container dark:bg-warning-container dark:text-on-warning-container">
+        Locked
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide bg-light-surface-elevated text-light-on-surface-muted dark:bg-surface-elevated dark:text-on-surface-muted">
+      Open
+    </span>
+  );
+}
+
+export function PredictionsPanel({
+  match,
+  balls,
+  showHistory = true,
+}: PredictionsPanelProps) {
+  const { user } = useAuth();
+  const [selectedBucket, setSelectedBucket] = useState<PredictionBucket>('6-10');
+  const [submitting, setSubmitting] = useState(false);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [predictions, setPredictions] = useState<PredictionWithStatusDto[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
+  const loadPredictions = useCallback(async () => {
+    if (!user || user.role !== 'FAN') {
+      setPredictions([]);
+      setHistoryError(null);
+      return;
+    }
+
+    setHistoryLoading(true);
+    try {
+      const res = await fetchMyPredictions(match.id);
+      setPredictions(res.predictions);
+      setHistoryError(null);
+    } catch (err) {
+      setHistoryError(
+        err instanceof ApiError
+          ? err.message
+          : 'Failed to load your predictions.',
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [match.id, user]);
+
+  useEffect(() => {
+    void loadPredictions();
+  }, [loadPredictions, balls.length, match.status, match.currentInnings]);
+
+  const activeInnings =
+    match.innings.find((inn) => inn.inningsNumber === match.currentInnings) ??
+    match.innings[0];
+
+  const nextOpenOver = useMemo(
+    () => computeNextOpenOver(match, balls),
+    [match, balls],
   );
 
-  // Over numbers are 1-based; before any delivery in over 1, fans can predict over 1.
-  const nextOpenOver =
-    legalBalls === 0 && !hasOver1Started
-      ? 1
-      : Math.floor(legalBalls / 6) + 2;
+  const predictionsByKey = useMemo(() => {
+    const map = new Map<string, PredictionWithStatusDto>();
+    for (const item of predictions) {
+      map.set(`${item.innings}-${item.over}`, item);
+    }
+    return map;
+  }, [predictions]);
 
   const predictionKey = `${match.currentInnings}-${nextOpenOver}`;
-  const existingPrediction = submittedByKey[predictionKey];
+  const existingPrediction = predictionsByKey.get(predictionKey);
 
   const isWindowClosed =
-    match.status === 'COMPLETED' || nextOpenOver > 20;
+    match.status === 'COMPLETED' ||
+    activeInnings?.status === 'COMPLETED' ||
+    nextOpenOver > match.oversLimit;
 
   const canSubmit =
     user !== null &&
@@ -75,12 +154,9 @@ export function PredictionsPanel({ match, balls }: PredictionsPanelProps) {
         over: nextOpenOver,
         bucket: selectedBucket,
       });
-      setSubmittedByKey((prev) => ({
-        ...prev,
-        [predictionKey]: res.prediction,
-      }));
+      await loadPredictions();
       setSuccessMsg(
-        `Locked "${res.prediction.bucket}" for Innings ${res.prediction.innings}, Over ${res.prediction.over}.`,
+        `Submitted "${res.prediction.bucket}" for Innings ${res.prediction.innings}, Over ${res.prediction.over}.`,
       );
     } catch (err) {
       setErrorMsg(
@@ -92,104 +168,209 @@ export function PredictionsPanel({ match, balls }: PredictionsPanelProps) {
   }
 
   return (
-    <section
-      aria-label="Over predictions"
-      className="space-y-5 rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm dark:border-outline dark:bg-surface-card sm:p-6"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-light-outline pb-4 dark:border-outline">
-        <div>
-          <span className="text-xs font-bold uppercase tracking-wider text-light-primary dark:text-primary">
-            {isWindowClosed
-              ? 'Match Completed'
-              : existingPrediction
-                ? `Submitted • Over ${nextOpenOver}`
-                : `Window Open • Innings ${match.currentInnings}, Over ${nextOpenOver}`}
-          </span>
-          <h2 className="mt-1 font-display text-lg font-bold text-light-on-surface dark:text-on-surface">
-            Predict Over {nextOpenOver} Runs
-          </h2>
-          <p className="mt-0.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
-            Exact match: 10 pts • Adjacent bucket: 3 pts • Locked when over begins
-          </p>
+    <div className="space-y-5">
+      <section
+        aria-label="Over predictions"
+        className="space-y-5 rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm dark:border-outline dark:bg-surface-card sm:p-6"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-light-outline pb-4 dark:border-outline">
+          <div>
+            <span className="text-xs font-bold uppercase tracking-wider text-light-primary dark:text-primary">
+              {isWindowClosed
+                ? 'LOCKED • Window Closed'
+                : existingPrediction
+                  ? `SUBMITTED • Innings ${match.currentInnings}, Over ${nextOpenOver}`
+                  : `OPEN • Innings ${match.currentInnings}, Over ${nextOpenOver}`}
+            </span>
+            <h2 className="mt-1 font-display text-lg font-bold text-light-on-surface dark:text-on-surface">
+              {isWindowClosed
+                ? 'Over Predictions Closed'
+                : `Predict Over ${nextOpenOver} Runs`}
+            </h2>
+            <p className="mt-0.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
+              Exact bucket: 10 pts • Adjacent bucket: 3 pts • Locks on first delivery
+            </p>
+          </div>
+          {!isWindowClosed && (
+            <StatusBadge status={existingPrediction ? existingPrediction.status : 'OPEN'} />
+          )}
         </div>
-      </div>
 
-      {!user ? (
-        <div className="rounded border border-light-outline bg-light-surface-elevated p-4 text-sm text-light-on-surface-muted dark:border-outline dark:bg-surface-elevated dark:text-on-surface-muted">
-          <Link href="/login" className="font-semibold text-light-primary hover:underline dark:text-primary">
-            Log in
-          </Link>{' '}
-          or{' '}
-          <Link href="/signup" className="font-semibold text-light-primary hover:underline dark:text-primary">
-            sign up
-          </Link>{' '}
-          as a fan to submit over predictions.
-        </div>
-      ) : user.role !== 'FAN' ? (
-        <div className="rounded border border-light-warning bg-light-warning-container p-4 text-xs font-medium text-light-on-warning-container dark:border-warning dark:bg-warning-container dark:text-on-warning-container">
-          Only fan accounts can submit over predictions.
-        </div>
-      ) : existingPrediction ? (
-        <div className="rounded border border-light-primary bg-light-primary-container p-4 text-light-on-primary-container dark:border-primary dark:bg-primary-container dark:text-on-primary-container">
-          <p className="text-sm font-bold">
-            Locked for Innings {existingPrediction.innings}, Over {existingPrediction.over}:{' '}
-            <span className="font-mono">{existingPrediction.bucket}</span>
-          </p>
-          <p className="mt-1 text-xs opacity-90">
-            Points will be awarded automatically when Over {existingPrediction.over} completes.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <div
-            className="grid grid-cols-1 gap-3 sm:grid-cols-3"
-            role="radiogroup"
-            aria-label="Run bucket"
+        {!user ? (
+          <div className="rounded border border-light-outline bg-light-surface-elevated p-4 text-sm text-light-on-surface-muted dark:border-outline dark:bg-surface-elevated dark:text-on-surface-muted">
+            <Link
+              href="/login"
+              className="font-semibold text-light-primary hover:underline dark:text-primary"
+            >
+              Log in
+            </Link>{' '}
+            or{' '}
+            <Link
+              href="/signup"
+              className="font-semibold text-light-primary hover:underline dark:text-primary"
+            >
+              sign up
+            </Link>{' '}
+            as a fan to submit over predictions.
+          </div>
+        ) : user.role !== 'FAN' ? (
+          <div className="rounded border border-light-warning bg-light-warning-container p-4 text-xs font-medium text-light-on-warning-container dark:border-warning dark:bg-warning-container dark:text-on-warning-container">
+            Only fan accounts can submit over predictions.
+          </div>
+        ) : existingPrediction ? (
+          <div className="rounded border border-light-primary bg-light-primary-container p-4 text-light-on-primary-container dark:border-primary dark:bg-primary-container dark:text-on-primary-container">
+            <p className="text-sm font-bold">
+              Selected for Innings {existingPrediction.innings}, Over{' '}
+              {existingPrediction.over}:{' '}
+              <span className="font-mono">{existingPrediction.bucket}</span>
+            </p>
+            <p className="mt-1 text-xs opacity-90">
+              Predictions cannot be edited after submission. Points are awarded
+              automatically when Over {existingPrediction.over} completes.
+            </p>
+          </div>
+        ) : isWindowClosed ? (
+          <div className="rounded border border-light-outline bg-light-surface p-4 text-xs text-light-on-surface-muted dark:border-outline dark:bg-surface dark:text-on-surface-muted">
+            No upcoming overs are open for prediction in the current innings.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div
+              className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+              role="radiogroup"
+              aria-label="Run bucket"
+            >
+              {BUCKETS.map((bucket) => {
+                const active = selectedBucket === bucket.value;
+                return (
+                  <button
+                    key={bucket.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={isWindowClosed || submitting}
+                    onClick={() => setSelectedBucket(bucket.value)}
+                    className={`rounded border p-4 text-left transition ${
+                      active
+                        ? 'border-2 border-light-primary bg-light-primary-container/50 text-light-on-primary-container dark:border-primary dark:bg-primary-container/50 dark:text-on-primary-container'
+                        : 'border-light-outline bg-light-surface text-light-on-surface hover:border-light-primary dark:border-outline dark:bg-surface dark:text-on-surface dark:hover:border-primary'
+                    } disabled:cursor-not-allowed disabled:opacity-50`}
+                  >
+                    <p className="font-mono text-base font-bold">{bucket.label}</p>
+                    <p className="mt-0.5 text-xs opacity-80">{bucket.hint}</p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              disabled={!canSubmit}
+              onClick={() => void handleSubmit()}
+              className="w-full rounded bg-light-primary px-5 py-2.5 text-sm font-bold text-light-on-primary transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-primary dark:text-on-primary sm:w-auto"
+            >
+              {submitting
+                ? 'Submitting...'
+                : `Submit Prediction for Over ${nextOpenOver}`}
+            </button>
+          </div>
+        )}
+
+        {successMsg && (
+          <p
+            role="status"
+            className="rounded bg-light-primary-container px-3 py-2 text-xs font-semibold text-light-on-primary-container dark:bg-primary-container dark:text-on-primary-container"
           >
-            {BUCKETS.map((bucket) => {
-              const active = selectedBucket === bucket.value;
-              return (
-                <button
-                  key={bucket.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  disabled={isWindowClosed || submitting}
-                  onClick={() => setSelectedBucket(bucket.value)}
-                  className={`rounded border p-4 text-left transition ${
-                    active
-                      ? 'border-2 border-light-primary bg-light-primary-container/50 text-light-on-primary-container dark:border-primary dark:bg-primary-container/50 dark:text-on-primary-container'
-                      : 'border-light-outline bg-light-surface text-light-on-surface hover:border-light-primary dark:border-outline dark:bg-surface dark:text-on-surface dark:hover:border-primary'
-                  } disabled:cursor-not-allowed disabled:opacity-50`}
-                >
-                  <p className="font-mono text-base font-bold">{bucket.label}</p>
-                  <p className="mt-0.5 text-xs opacity-80">{bucket.hint}</p>
-                </button>
-              );
-            })}
+            {successMsg}
+          </p>
+        )}
+        {errorMsg && (
+          <p
+            role="alert"
+            className="rounded bg-light-error-container px-3 py-2 text-xs font-semibold text-light-on-error-container dark:bg-error-container dark:text-on-error-container"
+          >
+            {errorMsg}
+          </p>
+        )}
+      </section>
+
+      {showHistory && user?.role === 'FAN' && (
+        <section
+          aria-label="Prediction history"
+          className="rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm dark:border-outline dark:bg-surface-card sm:p-6"
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-light-outline pb-4 dark:border-outline">
+            <div>
+              <h3 className="font-display text-base font-bold text-light-on-surface dark:text-on-surface">
+                Your Prediction History
+              </h3>
+              <p className="mt-0.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
+                Track pending, locked, and scored predictions for this match
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadPredictions()}
+              disabled={historyLoading}
+              className="rounded border border-light-outline px-3 py-1.5 text-xs font-semibold text-light-on-surface-muted transition hover:bg-light-surface-elevated disabled:opacity-50 dark:border-outline dark:text-on-surface-muted dark:hover:bg-surface-elevated"
+            >
+              {historyLoading ? 'Syncing...' : 'Refresh'}
+            </button>
           </div>
 
-          <button
-            type="button"
-            disabled={!canSubmit}
-            onClick={() => void handleSubmit()}
-            className="w-full rounded bg-light-primary px-5 py-2.5 text-sm font-bold text-light-on-primary transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-primary dark:text-on-primary sm:w-auto"
-          >
-            {submitting ? 'Submitting...' : `Submit Prediction for Over ${nextOpenOver}`}
-          </button>
-        </div>
-      )}
+          {historyError && (
+            <p
+              role="alert"
+              className="mt-4 rounded bg-light-error-container px-3 py-2 text-xs font-semibold text-light-on-error-container dark:bg-error-container dark:text-on-error-container"
+            >
+              {historyError}
+            </p>
+          )}
 
-      {successMsg && (
-        <p role="status" className="rounded bg-light-primary-container px-3 py-2 text-xs font-semibold text-light-on-primary-container dark:bg-primary-container dark:text-on-primary-container">
-          {successMsg}
-        </p>
+          {predictions.length === 0 ? (
+            <p className="mt-4 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
+              You have not submitted any predictions for this match yet.
+            </p>
+          ) : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-light-outline text-xs uppercase text-light-on-surface-muted dark:border-outline dark:text-on-surface-muted">
+                    <th className="py-2 pr-3">Innings / Over</th>
+                    <th className="py-2 pr-3">Predicted</th>
+                    <th className="py-2 pr-3">Actual</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 text-right">Points</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-light-outline dark:divide-outline">
+                  {predictions.map((item) => (
+                    <tr key={item.id}>
+                      <td className="py-2.5 pr-3 font-mono text-xs font-semibold text-light-on-surface dark:text-on-surface">
+                        Inn {item.innings} • Ov {item.over}
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono font-bold text-light-on-surface dark:text-on-surface">
+                        {item.bucket}
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono text-xs text-light-on-surface-muted dark:text-on-surface-muted">
+                        {item.actualBucket
+                          ? `${item.actualBucket}${item.actualRuns !== null ? ` (${item.actualRuns} runs)` : ''}`
+                          : '—'}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <StatusBadge status={item.status} />
+                      </td>
+                      <td className="py-2.5 text-right font-mono font-bold tabular-nums text-light-primary dark:text-primary">
+                        {item.points !== null ? `${item.points} pts` : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
       )}
-      {errorMsg && (
-        <p role="alert" className="rounded bg-light-error-container px-3 py-2 text-xs font-semibold text-light-on-error-container dark:bg-error-container dark:text-on-error-container">
-          {errorMsg}
-        </p>
-      )}
-    </section>
+    </div>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import type { ChatMessageDto } from '@krikbuzz/types';
 import { useAuth } from '@/hooks/useAuth';
@@ -13,6 +13,8 @@ interface FanChatPanelProps {
   onMessageSent: (message: ChatMessageDto) => void;
 }
 
+const SCROLL_BOTTOM_THRESHOLD_PX = 48;
+
 export function FanChatPanel({
   matchId,
   messages,
@@ -22,6 +24,25 @@ export function FanChatPanel({
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+
+  function handleListScroll() {
+    const el = listRef.current;
+    if (!el) {
+      return;
+    }
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isNearBottomRef.current = distanceFromBottom <= SCROLL_BOTTOM_THRESHOLD_PX;
+  }
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || !isNearBottomRef.current) {
+      return;
+    }
+    el.scrollTop = el.scrollHeight;
+  }, [messages.length]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -35,12 +56,19 @@ export function FanChatPanel({
 
     try {
       const res = await sendChatMessage(matchId, trimmed);
+      isNearBottomRef.current = true;
       onMessageSent(res.message);
       setText('');
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.status === 422) {
-          setErrorMsg('Message blocked by content moderation. Please keep chat respectful.');
+          setErrorMsg(
+            'Message blocked by content moderation. Please keep chat respectful.',
+          );
+        } else if (err.status === 429) {
+          setErrorMsg(
+            'You are sending messages too fast (max 5 per 10 seconds). Please wait a moment.',
+          );
         } else {
           setErrorMsg(err.message);
         }
@@ -66,7 +94,11 @@ export function FanChatPanel({
         </p>
       </div>
 
-      <div className="mt-4 max-h-80 min-h-[200px] divide-y divide-light-outline overflow-y-auto rounded border border-light-outline bg-light-surface px-4 dark:divide-outline dark:border-outline dark:bg-surface">
+      <div
+        ref={listRef}
+        onScroll={handleListScroll}
+        className="mt-4 max-h-80 min-h-[200px] divide-y divide-light-outline overflow-y-auto rounded border border-light-outline bg-light-surface px-4 dark:divide-outline dark:border-outline dark:bg-surface"
+      >
         {messages.length === 0 ? (
           <p className="py-10 text-center text-xs text-light-on-surface-muted dark:text-on-surface-muted">
             No messages yet. Start the discussion!
@@ -85,7 +117,7 @@ export function FanChatPanel({
                   })}
                 </span>
               </div>
-              <p className="mt-1 text-sm text-light-on-surface dark:text-on-surface">
+              <p className="mt-1 break-words text-sm text-light-on-surface dark:text-on-surface">
                 {msg.text}
               </p>
             </div>
@@ -95,10 +127,17 @@ export function FanChatPanel({
 
       {!user ? (
         <div className="mt-4 rounded border border-light-outline bg-light-surface-elevated p-3.5 text-xs text-light-on-surface-muted dark:border-outline dark:bg-surface-elevated dark:text-on-surface-muted">
-          <Link href="/login" className="font-semibold text-light-primary hover:underline dark:text-primary">
+          <Link
+            href="/login"
+            className="font-semibold text-light-primary hover:underline dark:text-primary"
+          >
             Log in
           </Link>{' '}
           to join the live fan chat.
+        </div>
+      ) : user.role !== 'FAN' ? (
+        <div className="mt-4 rounded border border-light-warning bg-light-warning-container p-3.5 text-xs font-medium text-light-on-warning-container dark:border-warning dark:bg-warning-container dark:text-on-warning-container">
+          Only fan accounts can send chat messages.
         </div>
       ) : (
         <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 flex gap-2">
@@ -126,7 +165,10 @@ export function FanChatPanel({
       )}
 
       {errorMsg && (
-        <p role="alert" className="mt-3 rounded bg-light-error-container px-3 py-2 text-xs font-semibold text-light-on-error-container dark:bg-error-container dark:text-on-error-container">
+        <p
+          role="alert"
+          className="mt-3 rounded bg-light-error-container px-3 py-2 text-xs font-semibold text-light-on-error-container dark:bg-error-container dark:text-on-error-container"
+        >
           {errorMsg}
         </p>
       )}
