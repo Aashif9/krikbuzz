@@ -134,7 +134,13 @@ export function useMatchWebSocket({
       }
 
       setStatus(isReconnect ? 'reconnecting' : 'connecting');
-      const url = `${publicEnv.wsUrl}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
+      const baseWsUrl =
+        typeof window !== 'undefined' &&
+        window.location.protocol === 'https:' &&
+        publicEnv.wsUrl.startsWith('ws://')
+          ? publicEnv.wsUrl.replace(/^ws:\/\//, 'wss://')
+          : publicEnv.wsUrl;
+      const url = `${baseWsUrl}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
       ws = new WebSocket(url);
 
       ws.onopen = () => {
