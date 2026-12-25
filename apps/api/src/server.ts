@@ -10,6 +10,9 @@ import { OutboxWorker } from './services/outboxWorker.service';
 import { createRateLimiter } from './services/rateLimiter.service';
 import { VoiceCommentaryService } from './services/voiceCommentary.service';
 import { MatchWebSocketHub } from './services/wsHub.service';
+import { logger } from './utils/logger';
+
+const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const publisher = createBallEventPublisher(env.redisUrl);
 const rateLimiter = createRateLimiter(env.redisUrl);
@@ -34,6 +37,12 @@ const app = createApp({
     rateLimiter,
     publisher,
   },
+  rateLimiter,
+  healthOptions: {
+    checkRedis: env.redisUrl
+      ? async () => (rateLimiter.ping ? rateLimiter.ping() : true)
+      : undefined,
+  },
   simulator,
   publisher,
   commentaryService,
@@ -48,33 +57,97 @@ const wsHub = new MatchWebSocketHub(server, publisher, {
 });
 
 server.listen(env.port, () => {
-  console.log(`Krikbuzz Live API listening on http://localhost:${env.port}`);
+  logger.info({ port: env.port }, 'Krikbuzz Live API listening');
   outboxWorker.start();
   void simulator.start().catch((error) => {
-    console.error('Failed to start demo match simulator:', error);
+    logger.error({ err: error }, 'Failed to start demo match simulator');
   });
 });
 
-async function shutdown(signal: string): Promise<void> {
-  console.log(`Received ${signal}, shutting down...`);
-  await simulator.stop();
-  await outboxWorker.stop();
-  await wsHub.close();
-  await commentaryService.close();
-  await voiceCommentaryService.close();
-  await sharedAiWorkloadManager.close();
-  await rateLimiter.close();
-  await publisher.close();
-  server.close(async () => {
-    await prisma.$disconnect();
-    process.exit(0);
+let shuttingDown = false;
+
+export async function gracefulShutdown(
+  signal: string,
+  deps: {
+    server: http.Server;
+    wsHub: MatchWebSocketHub;
+    simulator: MatchSimulator;
+    outboxWorker: OutboxWorker;
+    commentaryService: CommentaryService;
+    voiceCommentaryService: VoiceCommentaryService;
+    closeWorkloadManager: () => Promise<void>;
+    closeRateLimiter: () => Promise<void>;
+    closePublisher: () => Promise<void>;
+    disconnectDb: () => Promise<void>;
+    timeoutMs?: number;
+    onExit?: (code: number) => void;
+  },
+): Promise<void> {
+  if (shuttingDown) {
+    return;
+  }
+  shuttingDown = true;
+
+  const exit = deps.onExit ?? ((code: number) => process.exit(code));
+  const timeoutMs = deps.timeoutMs ?? SHUTDOWN_TIMEOUT_MS;
+  const forceTimer = setTimeout(() => {
+    logger.error({ signal, timeoutMs }, 'Graceful shutdown timed out; forcing exit');
+    exit(1);
+  }, timeoutMs);
+  forceTimer.unref();
+
+  logger.info({ signal }, 'Graceful shutdown started');
+
+  try {
+    const serverClosePromise = new Promise<void>((resolve) => {
+      if (!deps.server.listening) {
+        resolve();
+        return;
+      }
+      deps.server.close(() => resolve());
+      deps.server.closeIdleConnections?.();
+    });
+
+    await deps.simulator.stop();
+    await deps.outboxWorker.stop();
+    await deps.wsHub.close();
+    await deps.commentaryService.close();
+    await deps.voiceCommentaryService.close();
+    await deps.closeWorkloadManager();
+    await deps.closeRateLimiter();
+    await deps.closePublisher();
+    await serverClosePromise;
+    await deps.disconnectDb();
+
+    clearTimeout(forceTimer);
+    logger.info({ signal }, 'Graceful shutdown completed');
+    exit(0);
+  } catch (error) {
+    clearTimeout(forceTimer);
+    logger.error({ err: error, signal }, 'Graceful shutdown failed');
+    exit(1);
+  }
+}
+
+function triggerShutdown(signal: string): void {
+  void gracefulShutdown(signal, {
+    server,
+    wsHub,
+    simulator,
+    outboxWorker,
+    commentaryService,
+    voiceCommentaryService,
+    closeWorkloadManager: () => sharedAiWorkloadManager.close(),
+    closeRateLimiter: () => rateLimiter.close(),
+    closePublisher: () => publisher.close(),
+    disconnectDb: () => prisma.$disconnect(),
   });
 }
 
 process.on('SIGINT', () => {
-  void shutdown('SIGINT');
+  triggerShutdown('SIGINT');
 });
 
 process.on('SIGTERM', () => {
-  void shutdown('SIGTERM');
+  triggerShutdown('SIGTERM');
 });

@@ -29,7 +29,54 @@ function requireJwtSecret(nodeEnv: string): string {
   return secret;
 }
 
+function parseCorsOrigins(rawOrigin: string | undefined, nodeEnv: string): string[] {
+  const origins = (rawOrigin ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => origin.length > 0);
+
+  if (origins.length === 0) {
+    if (nodeEnv === 'production') {
+      throw new Error('CORS_ORIGIN must be set to at least one origin in production');
+    }
+    return ['http://localhost:3000'];
+  }
+
+  return origins;
+}
+
+function parsePositiveInt(
+  raw: string | undefined,
+  fallback: number,
+  name: string,
+): number {
+  if (!raw || raw.trim().length === 0) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (Number.isNaN(parsed) || parsed <= 0) {
+    throw new Error(`Invalid ${name} value: ${raw}`);
+  }
+  return parsed;
+}
+
+function parseAudioStorageProvider(
+  raw: string | undefined,
+  s3Bucket: string | undefined,
+): 'local' | 's3' {
+  const normalized = raw?.trim().toLowerCase();
+  if (normalized === 's3') {
+    return 's3';
+  }
+  if (normalized === 'local') {
+    return 'local';
+  }
+  return s3Bucket ? 's3' : 'local';
+}
+
 const nodeEnv = process.env.NODE_ENV ?? 'development';
+const corsOrigins = parseCorsOrigins(process.env.CORS_ORIGIN, nodeEnv);
+const s3Bucket = process.env.S3_BUCKET?.trim() || undefined;
 
 const defaultGeminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
 
@@ -43,9 +90,11 @@ function parseTtsAudioFormat(raw: string | undefined): VoiceCommentaryAudioForma
 
 export const env = {
   port: parsePort(process.env.PORT),
-  corsOrigin: process.env.CORS_ORIGIN ?? 'http://localhost:3000',
+  corsOrigin: corsOrigins.join(','),
+  corsOrigins,
   nodeEnv,
   databaseUrl: requireEnv('DATABASE_URL'),
+  directDatabaseUrl: process.env.DIRECT_DATABASE_URL?.trim() || undefined,
   jwtSecret: requireJwtSecret(nodeEnv),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '7d',
   redisUrl: process.env.REDIS_URL?.trim() || undefined,
@@ -72,8 +121,28 @@ export const env = {
   googleTtsVoice: process.env.GOOGLE_TTS_VOICE?.trim() || 'en-IN-Neural2-B',
   googleTtsLanguage: process.env.GOOGLE_TTS_LANGUAGE?.trim() || 'en-IN',
   googleTtsAudioFormat: parseTtsAudioFormat(process.env.GOOGLE_TTS_AUDIO_FORMAT),
+  audioStorageProvider: parseAudioStorageProvider(
+    process.env.AUDIO_STORAGE_PROVIDER,
+    s3Bucket,
+  ),
   audioStorageDir:
     process.env.AUDIO_STORAGE_DIR?.trim() ||
     path.resolve(process.cwd(), 'storage', 'voice-audio'),
+  s3Endpoint: process.env.S3_ENDPOINT?.trim() || undefined,
+  s3Region: process.env.S3_REGION?.trim() || 'auto',
+  s3Bucket,
+  s3AccessKeyId: process.env.S3_ACCESS_KEY_ID?.trim() || undefined,
+  s3SecretAccessKey: process.env.S3_SECRET_ACCESS_KEY?.trim() || undefined,
+  s3ForcePathStyle: process.env.S3_FORCE_PATH_STYLE !== 'false',
+  outboxPollIntervalMs: parsePositiveInt(
+    process.env.OUTBOX_POLL_INTERVAL_MS,
+    1000,
+    'OUTBOX_POLL_INTERVAL_MS',
+  ),
+  outboxMaxIdlePollIntervalMs: parsePositiveInt(
+    process.env.OUTBOX_MAX_IDLE_POLL_INTERVAL_MS,
+    5000,
+    'OUTBOX_MAX_IDLE_POLL_INTERVAL_MS',
+  ),
   voiceIncludeOrdinary: process.env.VOICE_INCLUDE_ORDINARY === 'true',
 } as const;

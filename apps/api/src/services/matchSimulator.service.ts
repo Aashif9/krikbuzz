@@ -5,6 +5,7 @@ import { createRedisClient } from '../utils/redis';
 import { ExtraType, MatchFormat, MatchStatus, Prisma } from '@prisma/client';
 import { env } from '../config/env';
 import { prisma } from '../config/prisma';
+import { logger } from '../utils/logger';
 import {
   ensureDemoSquads,
   resolveSimulatedPlayerOutcome,
@@ -109,6 +110,21 @@ interface SimulatorLease {
   release(): Promise<void>;
 }
 
+export function isPooledPostgresUrl(connectionString: string): boolean {
+  try {
+    const parsed = new URL(connectionString);
+    return (
+      parsed.hostname.includes('-pooler.') ||
+      parsed.searchParams.get('pgbouncer') === 'true'
+    );
+  } catch {
+    return (
+      connectionString.includes('-pooler.') ||
+      connectionString.includes('pgbouncer=true')
+    );
+  }
+}
+
 class PostgresAdvisoryLockLease implements SimulatorLease {
   private readonly matchId: string;
   private client: Client | null = null;
@@ -118,8 +134,17 @@ class PostgresAdvisoryLockLease implements SimulatorLease {
   }
 
   async acquire(): Promise<boolean> {
+    const connectionString = env.directDatabaseUrl ?? env.databaseUrl;
+    if (isPooledPostgresUrl(connectionString)) {
+      logger.error(
+        { matchId: this.matchId },
+        'MatchSimulator: session-level pg_try_advisory_lock cannot be used safely with a pooled Postgres URL; configure REDIS_URL or DIRECT_DATABASE_URL',
+      );
+      return false;
+    }
+
     // Session-level advisory lock stays held for the simulator's lifetime and releases if the process exits.
-    const client = new Client({ connectionString: env.databaseUrl });
+    const client = new Client({ connectionString });
     await client.connect();
 
     const lockKey = hashMatchIdToLockKey(this.matchId);

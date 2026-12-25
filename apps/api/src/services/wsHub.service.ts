@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { WsBallEvent, WsMatchEvent } from '@krikbuzz/types';
+import { env } from '../config/env';
+import { logger } from '../utils/logger';
 import { sharedAiControlService, type AiControlService } from './aiControl.service';
 import { getBallsSince, getMatchById } from './cricketScoring.service';
 import type { BallEventPublisher } from './eventPublisher.service';
@@ -23,6 +25,8 @@ interface ClientConnection {
 export interface MatchWebSocketHubOptions {
   heartbeatIntervalMs?: number;
   aiControlService?: AiControlService;
+  allowedOrigins?: string[];
+  requireOrigin?: boolean;
   onFirstViewerJoined?: (matchId: string) => void | Promise<void>;
   onLastViewerLeft?: (matchId: string) => void | Promise<void>;
 }
@@ -31,6 +35,8 @@ export class MatchWebSocketHub {
   private readonly wss: WebSocketServer;
   private readonly publisher: BallEventPublisher;
   private readonly aiControlService: AiControlService;
+  private readonly allowedOrigins: Set<string>;
+  private readonly requireOrigin: boolean;
   private readonly onFirstViewerJoined?: (matchId: string) => void | Promise<void>;
   private readonly onLastViewerLeft?: (matchId: string) => void | Promise<void>;
   private readonly connectionsByMatch = new Map<string, Set<ClientConnection>>();
@@ -44,6 +50,13 @@ export class MatchWebSocketHub {
   ) {
     this.publisher = publisher;
     this.aiControlService = options.aiControlService ?? sharedAiControlService;
+    this.allowedOrigins = new Set(
+      (options.allowedOrigins ?? env.corsOrigins)
+        .map((origin) => origin.trim())
+        .filter((origin) => origin.length > 0),
+    );
+    this.requireOrigin =
+      options.requireOrigin ?? env.nodeEnv === 'production';
     this.onFirstViewerJoined = options.onFirstViewerJoined;
     this.onLastViewerLeft = options.onLastViewerLeft;
     this.wss = new WebSocketServer({ noServer: true });
@@ -51,6 +64,16 @@ export class MatchWebSocketHub {
     server.on('upgrade', (req, socket, head) => {
       const url = this.parseUpgradeUrl(req);
       if (!url || url.pathname !== '/ws') {
+        socket.destroy();
+        return;
+      }
+
+      if (!this.isOriginAllowed(req)) {
+        logger.warn(
+          { origin: req.headers.origin ?? null },
+          'WebSocket upgrade rejected: disallowed or missing origin',
+        );
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
         socket.destroy();
         return;
       }
@@ -100,6 +123,14 @@ export class MatchWebSocketHub {
     await new Promise<void>((resolve) => {
       this.wss.close(() => resolve());
     });
+  }
+
+  private isOriginAllowed(req: IncomingMessage): boolean {
+    const rawOrigin = req.headers.origin;
+    if (!rawOrigin || rawOrigin.trim().length === 0) {
+      return !this.requireOrigin;
+    }
+    return this.allowedOrigins.has(rawOrigin.trim());
   }
 
   private parseUpgradeUrl(req: IncomingMessage): URL | null {

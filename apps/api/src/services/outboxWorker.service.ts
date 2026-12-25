@@ -1,4 +1,5 @@
 import type { OutboxDiagnosticsResponse, WsMatchEvent } from '@krikbuzz/types';
+import { env } from '../config/env';
 import { prisma } from '../config/prisma';
 import { logger } from '../utils/logger';
 import type { BallEventPublisher } from './eventPublisher.service';
@@ -6,6 +7,7 @@ import type { BallEventPublisher } from './eventPublisher.service';
 export interface OutboxWorkerOptions {
   publisher: BallEventPublisher;
   pollIntervalMs?: number;
+  maxIdlePollIntervalMs?: number;
   batchSize?: number;
   claimLeaseMs?: number;
   baseBackoffMs?: number;
@@ -23,7 +25,7 @@ interface ClaimedOutboxRow {
   createdAt: Date;
 }
 
-const DEFAULT_POLL_INTERVAL_MS = 100;
+const DEFAULT_ACTIVE_POLL_INTERVAL_MS = 100;
 const DEFAULT_BATCH_SIZE = 25;
 const DEFAULT_CLAIM_LEASE_MS = 15_000;
 const DEFAULT_BASE_BACKOFF_MS = 250;
@@ -33,6 +35,7 @@ const DEFAULT_MAX_ATTEMPTS = 10;
 export class OutboxWorker {
   private readonly publisher: BallEventPublisher;
   private readonly pollIntervalMs: number;
+  private readonly maxIdlePollIntervalMs: number;
   private readonly batchSize: number;
   private readonly claimLeaseMs: number;
   private readonly baseBackoffMs: number;
@@ -43,13 +46,20 @@ export class OutboxWorker {
   private timer: NodeJS.Timeout | null = null;
   private inFlightPoll: Promise<number> | null = null;
   private running = false;
+  private currentIdlePollIntervalMs: number;
   private lastPollAt: string | null = null;
   private lastPublishedAt: string | null = null;
   private lastError: string | null = null;
 
   constructor(options: OutboxWorkerOptions) {
     this.publisher = options.publisher;
-    this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    this.pollIntervalMs = options.pollIntervalMs ?? env.outboxPollIntervalMs;
+    this.maxIdlePollIntervalMs =
+      options.maxIdlePollIntervalMs ??
+      (options.pollIntervalMs !== undefined
+        ? options.pollIntervalMs
+        : Math.max(this.pollIntervalMs, env.outboxMaxIdlePollIntervalMs));
+    this.currentIdlePollIntervalMs = this.pollIntervalMs;
     this.batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
     this.claimLeaseMs = options.claimLeaseMs ?? DEFAULT_CLAIM_LEASE_MS;
     this.baseBackoffMs = options.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS;
@@ -76,13 +86,17 @@ export class OutboxWorker {
       return;
     }
     this.running = true;
+    this.currentIdlePollIntervalMs = this.pollIntervalMs;
     logger.info(
-      { workerId: this.workerId, pollIntervalMs: this.pollIntervalMs, batchSize: this.batchSize },
+      {
+        workerId: this.workerId,
+        pollIntervalMs: this.pollIntervalMs,
+        maxIdlePollIntervalMs: this.maxIdlePollIntervalMs,
+        batchSize: this.batchSize,
+      },
       'outbox_worker_started',
     );
-    this.timer = setInterval(() => {
-      void this.runPollSafely();
-    }, this.pollIntervalMs);
+    this.scheduleNextPoll(this.pollIntervalMs);
   }
 
   async stop(): Promise<void> {
@@ -91,7 +105,7 @@ export class OutboxWorker {
     }
     this.running = false;
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
     }
     if (this.inFlightPoll) {
@@ -247,6 +261,19 @@ export class OutboxWorker {
     });
   }
 
+  private scheduleNextPoll(delayMs: number): void {
+    if (!this.running) {
+      return;
+    }
+    if (this.timer) {
+      clearTimeout(this.timer);
+    }
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.runPollSafely();
+    }, delayMs);
+  }
+
   private async runPollSafely(): Promise<void> {
     if (!this.running || this.inFlightPoll) {
       return;
@@ -259,10 +286,31 @@ export class OutboxWorker {
       return 0;
     });
 
+    let processedCount = 0;
     try {
-      await this.inFlightPoll;
+      processedCount = await this.inFlightPoll;
     } finally {
       this.inFlightPoll = null;
+    }
+
+    if (!this.running) {
+      return;
+    }
+
+    if (processedCount > 0) {
+      this.currentIdlePollIntervalMs = this.pollIntervalMs;
+      const activeDelay = Math.min(
+        this.pollIntervalMs,
+        DEFAULT_ACTIVE_POLL_INTERVAL_MS,
+      );
+      this.scheduleNextPoll(activeDelay);
+    } else {
+      const nextDelay = this.currentIdlePollIntervalMs;
+      this.currentIdlePollIntervalMs = Math.min(
+        this.maxIdlePollIntervalMs,
+        this.currentIdlePollIntervalMs * 2,
+      );
+      this.scheduleNextPoll(nextDelay);
     }
   }
 }

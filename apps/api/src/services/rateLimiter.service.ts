@@ -12,6 +12,7 @@ export interface RateLimitResult {
 
 export interface SlidingWindowRateLimiter {
   consume(key: string, limit: number, windowMs: number): Promise<RateLimitResult>;
+  ping?(): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -38,10 +39,16 @@ return {1, limit - count - 1, 0}
 `;
 
 export class RedisSlidingWindowRateLimiter implements SlidingWindowRateLimiter {
-  private readonly redis: Pick<Redis, 'eval' | 'quit'>;
+  private readonly redis: Pick<Redis, 'eval' | 'quit'> & {
+    ping?: () => Promise<string>;
+  };
   private readonly ownsClient: boolean;
 
-  constructor(redisUrlOrClient: string | Pick<Redis, 'eval' | 'quit'>) {
+  constructor(
+    redisUrlOrClient:
+      | string
+      | (Pick<Redis, 'eval' | 'quit'> & { ping?: () => Promise<string> }),
+  ) {
     if (typeof redisUrlOrClient === 'string') {
       this.redis = createRedisClient(
         redisUrlOrClient,
@@ -90,6 +97,14 @@ export class RedisSlidingWindowRateLimiter implements SlidingWindowRateLimiter {
     };
   }
 
+  async ping(): Promise<boolean> {
+    if (!this.redis.ping) {
+      return true;
+    }
+    const res = await this.redis.ping();
+    return res === 'PONG';
+  }
+
   async close(): Promise<void> {
     if (this.ownsClient) {
       await this.redis.quit().catch(() => undefined);
@@ -126,6 +141,10 @@ export class InMemorySlidingWindowRateLimiter implements SlidingWindowRateLimite
       remaining: limit - existing.length,
       retryAfterMs: 0,
     };
+  }
+
+  async ping(): Promise<boolean> {
+    return true;
   }
 
   async close(): Promise<void> {

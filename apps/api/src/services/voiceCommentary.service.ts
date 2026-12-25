@@ -242,9 +242,10 @@ export class VoiceCommentaryService {
         languageCode: input.languageCode,
       });
       const ext = getExtensionForAudioFormat(result.audioFormat);
+      const mimeType = getMimeTypeForAudioFormat(result.audioFormat);
       const audioKey = `${encodeURIComponent(input.matchId)}/inn${input.innings}-seq${input.seq}.${ext}`;
 
-      await this.storage.put(audioKey, result.audio);
+      await this.storage.put(audioKey, result.audio, mimeType);
       this.ttsSuccesses += 1;
       this.lastSuccessAt = new Date().toISOString();
 
