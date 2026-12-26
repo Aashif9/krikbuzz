@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   ExtraType,
   InningsStatus,
@@ -322,37 +323,50 @@ export async function startAdminMatch(
   return match;
 }
 
-const CLIENT_REQUEST_TTL_MS = 60_000;
-const recentManualBallRequests = new Map<
-  string,
-  { expiresAt: number; response: RecordManualBallResponse }
->();
-
-function getCachedBallResponse(
-  matchId: string,
-  clientRequestId: string | undefined,
-): RecordManualBallResponse | null {
-  if (!clientRequestId) return null;
-  const now = Date.now();
-  for (const [key, value] of recentManualBallRequests.entries()) {
-    if (value.expiresAt <= now) {
-      recentManualBallRequests.delete(key);
-    }
-  }
-  const hit = recentManualBallRequests.get(`${matchId}:${clientRequestId}`);
-  return hit ? hit.response : null;
+interface CanonicalManualBallPayload {
+  runs: number;
+  extras: number;
+  extraType: ExtraType | null;
+  wicket: boolean;
+  dismissalType: string | null;
+  strikerId: string | null;
+  nonStrikerId: string | null;
+  bowlerId: string | null;
+  dismissedPlayerId: string | null;
+  fielderId: string | null;
+  nextBatterId: string | null;
+  strikerName: string | null;
+  nonStrikerName: string | null;
+  bowlerName: string | null;
+  nextBatterName: string | null;
 }
 
-function setCachedBallResponse(
-  matchId: string,
-  clientRequestId: string | undefined,
-  response: RecordManualBallResponse,
-): void {
-  if (!clientRequestId) return;
-  recentManualBallRequests.set(`${matchId}:${clientRequestId}`, {
-    expiresAt: Date.now() + CLIENT_REQUEST_TTL_MS,
-    response,
-  });
+function buildCanonicalBallPayload(
+  input: RecordManualBallRequest,
+): CanonicalManualBallPayload {
+  return {
+    runs: input.runs,
+    extras: input.extras ?? 0,
+    extraType: (input.extraType ?? null) as ExtraType | null,
+    wicket: input.wicket ?? false,
+    dismissalType: input.dismissalType ?? null,
+    strikerId: input.strikerId ?? null,
+    nonStrikerId: input.nonStrikerId ?? null,
+    bowlerId: input.bowlerId ?? null,
+    dismissedPlayerId: input.dismissedPlayerId ?? null,
+    fielderId: input.fielderId ?? null,
+    nextBatterId: input.nextBatterId ?? null,
+    strikerName: input.strikerName ?? null,
+    nonStrikerName: input.nonStrikerName ?? null,
+    bowlerName: input.bowlerName ?? null,
+    nextBatterName: input.nextBatterName ?? null,
+  };
+}
+
+function hashCanonicalBallPayload(payload: CanonicalManualBallPayload): string {
+  const orderedKeys = Object.keys(payload).sort();
+  const serialized = JSON.stringify(payload, orderedKeys);
+  return createHash('sha256').update(serialized).digest('hex');
 }
 
 async function writeAuditLog(
@@ -822,6 +836,7 @@ async function resolveAndValidatePlayerSelections(
     fielderId?: string | null;
     nextBatterId?: string | null;
   },
+  db: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<Map<string, string>> {
   const ids = [
     selections.strikerId,
@@ -845,7 +860,7 @@ async function resolveAndValidatePlayerSelections(
     throw new AppError(400, 'Striker and non-striker must be different players');
   }
 
-  const match = await prisma.match.findUnique({
+  const match = await db.match.findUnique({
     where: { id: matchId },
     include: {
       matchPlayers: {
@@ -1050,91 +1065,148 @@ export async function recordManualBall(
   matchId: string,
   input: RecordManualBallRequest,
   deps: ManualScoringDependencies = {},
+  adminId?: string,
 ): Promise<RecordManualBallResponse> {
-  const cached = getCachedBallResponse(matchId, input.clientRequestId);
-  if (cached) {
-    return cached;
-  }
+  const idempotencyKey = input.clientRequestId?.trim() || undefined;
+  const effectiveAdminId = adminId ?? 'system';
+  const canonicalPayload = buildCanonicalBallPayload(input);
+  const requestHash = idempotencyKey
+    ? hashCanonicalBallPayload(canonicalPayload)
+    : undefined;
 
-  const match = await prisma.match.findUnique({
-    where: { id: matchId },
-    select: { id: true, status: true, isSimulated: true, currentInnings: true },
-  });
+  const txOutcome = await prisma.$transaction(async (tx) => {
+    // Lock the match row so concurrent retries serialize before checking or inserting idempotency records.
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM matches WHERE id = ${matchId} FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      throw new AppError(404, 'Match not found');
+    }
 
-  if (!match) {
-    throw new AppError(404, 'Match not found');
-  }
-  if (match.isSimulated) {
-    throw new AppError(409, 'Simulated matches cannot be scored manually');
-  }
-  if (match.status !== MatchStatus.LIVE) {
-    throw new AppError(
-      409,
-      `Match must be LIVE for manual scoring (current status: ${match.status})`,
+    const match = await tx.match.findUnique({
+      where: { id: matchId },
+      select: { id: true, status: true, isSimulated: true, currentInnings: true },
+    });
+
+    if (!match) {
+      throw new AppError(404, 'Match not found');
+    }
+    if (match.isSimulated) {
+      throw new AppError(409, 'Simulated matches cannot be scored manually');
+    }
+    if (match.status !== MatchStatus.LIVE) {
+      throw new AppError(
+        409,
+        `Match must be LIVE for manual scoring (current status: ${match.status})`,
+      );
+    }
+
+    if (idempotencyKey && requestHash) {
+      const existing = await tx.manualBallIdempotency.findUnique({
+        where: {
+          matchId_adminId_idempotencyKey: {
+            matchId,
+            adminId: effectiveAdminId,
+            idempotencyKey,
+          },
+        },
+      });
+
+      if (existing) {
+        if (existing.requestHash !== requestHash) {
+          throw new AppError(
+            409,
+            'Idempotency key has already been used with a different payload',
+          );
+        }
+
+        return {
+          result: existing.responsePayload as unknown as RecordManualBallResponse,
+          isReplay: true,
+        };
+      }
+    }
+
+    const playerNames = await resolveAndValidatePlayerSelections(
+      matchId,
+      match.currentInnings,
+      {
+        strikerId: input.strikerId,
+        nonStrikerId: input.nonStrikerId,
+        bowlerId: input.bowlerId,
+        dismissedPlayerId: input.dismissedPlayerId,
+        fielderId: input.fielderId,
+        nextBatterId: input.nextBatterId,
+      },
+      tx,
     );
-  }
 
-  const playerNames = await resolveAndValidatePlayerSelections(
-    matchId,
-    match.currentInnings,
-    {
-      strikerId: input.strikerId,
-      nonStrikerId: input.nonStrikerId,
-      bowlerId: input.bowlerId,
-      dismissedPlayerId: input.dismissedPlayerId,
-      fielderId: input.fielderId,
-      nextBatterId: input.nextBatterId,
-    },
-  );
+    const result = await recordDelivery(
+      matchId,
+      {
+        runs: input.runs,
+        extras: input.extras ?? 0,
+        extraType: (input.extraType ?? null) as ExtraType | null,
+        wicket: input.wicket ?? false,
+        dismissalType: input.dismissalType ?? null,
+        strikerId: input.strikerId,
+        nonStrikerId: input.nonStrikerId,
+        bowlerId: input.bowlerId,
+        dismissedPlayerId: input.dismissedPlayerId,
+        fielderId: input.fielderId,
+        nextBatterId: input.nextBatterId,
+        strikerName:
+          input.strikerId && playerNames.has(input.strikerId)
+            ? playerNames.get(input.strikerId)!
+            : input.strikerName,
+        nonStrikerName:
+          input.nonStrikerId && playerNames.has(input.nonStrikerId)
+            ? playerNames.get(input.nonStrikerId)!
+            : input.nonStrikerName,
+        bowlerName:
+          input.bowlerId && playerNames.has(input.bowlerId)
+            ? playerNames.get(input.bowlerId)!
+            : input.bowlerName,
+        nextBatterName:
+          input.nextBatterId && playerNames.has(input.nextBatterId)
+            ? playerNames.get(input.nextBatterId)!
+            : input.nextBatterName,
+      },
+      { tx },
+    );
 
-  const result = await recordDelivery(matchId, {
-    runs: input.runs,
-    extras: input.extras ?? 0,
-    extraType: (input.extraType ?? null) as ExtraType | null,
-    wicket: input.wicket ?? false,
-    dismissalType: input.dismissalType ?? null,
-    strikerId: input.strikerId,
-    nonStrikerId: input.nonStrikerId,
-    bowlerId: input.bowlerId,
-    dismissedPlayerId: input.dismissedPlayerId,
-    fielderId: input.fielderId,
-    nextBatterId: input.nextBatterId,
-    strikerName:
-      input.strikerId && playerNames.has(input.strikerId)
-        ? playerNames.get(input.strikerId)!
-        : input.strikerName,
-    nonStrikerName:
-      input.nonStrikerId && playerNames.has(input.nonStrikerId)
-        ? playerNames.get(input.nonStrikerId)!
-        : input.nonStrikerName,
-    bowlerName:
-      input.bowlerId && playerNames.has(input.bowlerId)
-        ? playerNames.get(input.bowlerId)!
-        : input.bowlerName,
-    nextBatterName:
-      input.nextBatterId && playerNames.has(input.nextBatterId)
-        ? playerNames.get(input.nextBatterId)!
-        : input.nextBatterName,
+    if (!result) {
+      throw new AppError(409, 'Match is no longer LIVE');
+    }
+
+    if (idempotencyKey && requestHash) {
+      await tx.manualBallIdempotency.create({
+        data: {
+          matchId,
+          adminId: effectiveAdminId,
+          idempotencyKey,
+          requestHash,
+          requestPayload: canonicalPayload as unknown as Prisma.InputJsonValue,
+          responsePayload: result as unknown as Prisma.InputJsonValue,
+        },
+      });
+    }
+
+    return { result, isReplay: false };
   });
 
-  if (!result) {
-    throw new AppError(409, 'Match is no longer LIVE');
-  }
-
-  setCachedBallResponse(matchId, input.clientRequestId, result);
-
-  if (deps.commentaryService) {
+  if (!txOutcome.isReplay && deps.commentaryService) {
     void deps.commentaryService
-      .generateAndPublishForBall(matchId, result.ball, {
-        inningsCompleted: result.innings.status === 'COMPLETED',
-        matchCompleted: result.match.status === 'COMPLETED',
+      .generateAndPublishForBall(matchId, txOutcome.result.ball, {
+        inningsCompleted: txOutcome.result.innings.status === 'COMPLETED',
+        matchCompleted: txOutcome.result.match.status === 'COMPLETED',
       })
       .catch((error) => {
         console.error('Manual ball commentary generation failed:', error);
       });
   }
 
-  return result;
+  return txOutcome.result;
 }
 
 export async function undoManualBall(

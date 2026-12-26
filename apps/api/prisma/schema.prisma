@@ -141,6 +141,7 @@ model Match {
   commentaries   BallCommentary[]
   voiceCommentaries VoiceCommentary[]
   auditLogs      MatchAuditLog[]
+  manualBallIdempotencies ManualBallIdempotency[]
 
   @@map("matches")
 }
@@ -366,4 +367,20 @@ model AiConfigAuditLog {
 
   @@index([createdAt])
   @@map("ai_config_audit_logs")
+}
+
+model ManualBallIdempotency {
+  id              String   @id @default(uuid())
+  matchId         String   @map("match_id")
+  adminId         String   @map("admin_id")
+  idempotencyKey  String   @map("idempotency_key")
+  requestHash     String   @map("request_hash")
+  requestPayload  Json     @map("request_payload")
+  responsePayload Json     @map("response_payload")
+  createdAt       DateTime @default(now()) @map("created_at")
+  match           Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, adminId, idempotencyKey])
+  @@index([createdAt])
+  @@map("manual_ball_idempotency")
 }

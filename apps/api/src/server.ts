@@ -31,6 +31,9 @@ const simulator = new MatchSimulator({
   redisUrl: env.redisUrl,
   commentaryService,
 });
+const simulators = new Map<string, MatchSimulator>([
+  [simulator.getMatchId(), simulator],
+]);
 
 const app = createApp({
   chatDeps: {
@@ -44,6 +47,7 @@ const app = createApp({
       : undefined,
   },
   simulator,
+  simulators,
   publisher,
   commentaryService,
   voiceCommentaryService,
@@ -108,6 +112,9 @@ export async function gracefulShutdown(
       deps.server.closeIdleConnections?.();
     });
 
+    for (const sim of simulators.values()) {
+      await sim.stop();
+    }
     await deps.simulator.stop();
     await deps.outboxWorker.stop();
     await deps.wsHub.close();

@@ -29,6 +29,7 @@ export interface MatchWebSocketHubOptions {
   requireOrigin?: boolean;
   onFirstViewerJoined?: (matchId: string) => void | Promise<void>;
   onLastViewerLeft?: (matchId: string) => void | Promise<void>;
+  onClientReady?: (matchId: string) => void;
 }
 
 export class MatchWebSocketHub {
@@ -39,6 +40,7 @@ export class MatchWebSocketHub {
   private readonly requireOrigin: boolean;
   private readonly onFirstViewerJoined?: (matchId: string) => void | Promise<void>;
   private readonly onLastViewerLeft?: (matchId: string) => void | Promise<void>;
+  private readonly onClientReady?: (matchId: string) => void;
   private readonly connectionsByMatch = new Map<string, Set<ClientConnection>>();
   private readonly heartbeatTimer: NodeJS.Timeout;
   private unsubscribePromise: Promise<() => Promise<void>> | null = null;
@@ -59,6 +61,7 @@ export class MatchWebSocketHub {
       options.requireOrigin ?? env.nodeEnv === 'production';
     this.onFirstViewerJoined = options.onFirstViewerJoined;
     this.onLastViewerLeft = options.onLastViewerLeft;
+    this.onClientReady = options.onClientReady;
     this.wss = new WebSocketServer({ noServer: true });
 
     server.on('upgrade', (req, socket, head) => {
@@ -239,6 +242,7 @@ export class MatchWebSocketHub {
       }
 
       client.isReplaying = false;
+      this.onClientReady?.(matchId);
     } catch {
       this.removeClient(client);
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
@@ -249,9 +253,18 @@ export class MatchWebSocketHub {
 
   private broadcastLiveEvent(matchId: string, event: WsMatchEvent): void {
     const clients = this.connectionsByMatch.get(matchId);
-    if (!clients) {
+    if (!clients || clients.size === 0) {
       return;
     }
+
+    // Serialize once per broadcast and reuse across all eligible clients for this match.
+    let serialized: string | null = null;
+    const getSerialized = (): string => {
+      if (serialized === null) {
+        serialized = JSON.stringify(event);
+      }
+      return serialized;
+    };
 
     for (const client of clients) {
       if (client.ws.readyState !== WebSocket.OPEN) {
@@ -263,7 +276,7 @@ export class MatchWebSocketHub {
           client.lastDeliveredSeq,
           Math.max(0, event.undoneSeq - 1),
         );
-        this.sendEvent(client.ws, event);
+        this.sendSerialized(client.ws, getSerialized());
         continue;
       }
 
@@ -274,7 +287,7 @@ export class MatchWebSocketHub {
         event.type === 'match_state' ||
         event.type === 'leaderboard'
       ) {
-        this.sendEvent(client.ws, event);
+        this.sendSerialized(client.ws, getSerialized());
         continue;
       }
 
@@ -284,7 +297,7 @@ export class MatchWebSocketHub {
       }
 
       if (event.seq > client.lastDeliveredSeq) {
-        this.sendEvent(client.ws, event);
+        this.sendSerialized(client.ws, getSerialized());
         client.lastDeliveredSeq = event.seq;
       }
     }
@@ -292,7 +305,13 @@ export class MatchWebSocketHub {
 
   private sendEvent(ws: WebSocket, event: WsMatchEvent): void {
     if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(event));
+      this.sendSerialized(ws, JSON.stringify(event));
+    }
+  }
+
+  private sendSerialized(ws: WebSocket, serializedPayload: string): void {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(serializedPayload);
     }
   }
 

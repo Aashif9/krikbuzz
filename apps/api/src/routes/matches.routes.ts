@@ -1,9 +1,15 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import { MatchStatus } from '@prisma/client';
 import { z } from 'zod';
+import { env } from '../config/env';
 import { authenticate } from '../middleware/authenticate';
 import { authorize } from '../middleware/authorize';
 import { askMatchSchema } from '../modules/ai/ask.validation';
 import { getChatQuerySchema, sendChatSchema } from '../modules/chat/chat.validation';
+import {
+  simulateMatchBodySchema,
+  simulateMatchParamsSchema,
+} from '../modules/matches/simulate.validation';
 import {
   getPredictionsQuerySchema,
   getPredictionStatusQuerySchema,
@@ -16,7 +22,14 @@ import {
   sendChatMessage,
   type SendChatDependencies,
 } from '../services/chat.service';
+import type { CommentaryService } from '../services/commentary.service';
 import { getBallsSince, listMatches } from '../services/cricketScoring.service';
+import type { BallEventPublisher } from '../services/eventPublisher.service';
+import {
+  DEMO_MATCH_ID,
+  ensureDemoMatch,
+  MatchSimulator,
+} from '../services/matchSimulator.service';
 import { prisma } from '../config/prisma';
 import {
   getFanPredictionsForMatch,
@@ -41,6 +54,11 @@ export interface MatchesRouterOptions {
   chatDeps?: SendChatDependencies;
   aiProvider?: AiProvider;
   voiceCommentaryService?: VoiceCommentaryService;
+  simulator?: MatchSimulator;
+  simulators?: Map<string, MatchSimulator>;
+  publisher?: BallEventPublisher;
+  commentaryService?: CommentaryService;
+  redisUrl?: string;
 }
 
 export function createMatchesRouter(options: MatchesRouterOptions = {}): Router {
@@ -50,6 +68,11 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
   };
   const voiceService =
     options.voiceCommentaryService ?? new VoiceCommentaryService();
+  const simulators = options.simulators ?? new Map<string, MatchSimulator>();
+  if (options.simulator && !simulators.has(options.simulator.getMatchId())) {
+    simulators.set(options.simulator.getMatchId(), options.simulator);
+  }
+  const startingSimulators = new Set<string>();
 
   router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
     try {
@@ -315,6 +338,100 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
         res.status(200).json(result);
       } catch (error) {
         next(error);
+      }
+    },
+  );
+
+  router.post(
+    '/:id/simulate',
+    authenticate,
+    authorize('ADMIN'),
+    async (req: Request, res: Response, next: NextFunction) => {
+      let matchId: string | undefined;
+      try {
+        const params = simulateMatchParamsSchema.parse({
+          id: req.params.id,
+        });
+        matchId = params.id;
+        const body = simulateMatchBodySchema.parse(req.body ?? {});
+
+        if (startingSimulators.has(matchId)) {
+          throw new AppError(
+            409,
+            `Simulator start is already in progress for match "${matchId}"`,
+          );
+        }
+        startingSimulators.add(matchId);
+
+        if (matchId === DEMO_MATCH_ID) {
+          await ensureDemoMatch();
+        }
+
+        const match = await prisma.match.findUnique({
+          where: { id: matchId },
+          select: { id: true, status: true, isSimulated: true },
+        });
+
+        if (!match) {
+          throw new AppError(404, 'Match not found');
+        }
+        if (match.status === MatchStatus.COMPLETED) {
+          throw new AppError(409, 'Completed matches cannot be simulated');
+        }
+        if (match.status !== MatchStatus.LIVE) {
+          throw new AppError(
+            409,
+            'Match must be LIVE before starting simulation',
+          );
+        }
+        if (!match.isSimulated) {
+          throw new AppError(409, 'Match is not configured for simulation');
+        }
+
+        const existing = simulators.get(matchId);
+        if (existing?.isRunning()) {
+          throw new AppError(
+            409,
+            `Simulator is already running for match "${matchId}"`,
+          );
+        }
+
+        const canReuseExisting =
+          existing &&
+          (existing === options.simulator ||
+            (body.intervalMs === undefined && body.maxOvers === undefined));
+
+        const targetSimulator = canReuseExisting
+          ? existing
+          : new MatchSimulator({
+              matchId,
+              intervalMs: body.intervalMs,
+              maxOvers: body.maxOvers,
+              publisher: options.publisher,
+              commentaryService: options.commentaryService,
+              redisUrl: options.redisUrl ?? env.redisUrl,
+            });
+        simulators.set(matchId, targetSimulator);
+
+        const started = await targetSimulator.start();
+        if (!started) {
+          throw new AppError(
+            409,
+            `Simulator is already running for match "${matchId}" on another instance`,
+          );
+        }
+
+        res.status(200).json({
+          matchId: targetSimulator.getMatchId(),
+          running: targetSimulator.isRunning(),
+          started: true,
+        });
+      } catch (error) {
+        next(error);
+      } finally {
+        if (matchId) {
+          startingSimulators.delete(matchId);
+        }
       }
     },
   );

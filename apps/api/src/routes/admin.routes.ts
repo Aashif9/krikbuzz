@@ -337,11 +337,43 @@ export function createAdminRouter(
         if (!matchId) {
           throw new AppError(400, 'Match id is required');
         }
+        const headerIdempotencyKey = req.header('idempotency-key')?.trim();
+        if (req.header('idempotency-key') !== undefined && !headerIdempotencyKey) {
+          throw new AppError(400, 'Idempotency-Key header cannot be empty');
+        }
+        if (headerIdempotencyKey && headerIdempotencyKey.length > 100) {
+          throw new AppError(
+            400,
+            'Idempotency-Key header must be at most 100 characters',
+          );
+        }
+
         const input = recordManualBallSchema.parse(req.body);
-        const result = await recordManualBall(matchId, input, {
-          publisher,
-          commentaryService,
-        });
+        if (
+          headerIdempotencyKey &&
+          input.clientRequestId &&
+          headerIdempotencyKey !== input.clientRequestId
+        ) {
+          throw new AppError(
+            400,
+            'Conflicting idempotency key between Idempotency-Key header and clientRequestId',
+          );
+        }
+
+        const effectiveInput =
+          headerIdempotencyKey && !input.clientRequestId
+            ? { ...input, clientRequestId: headerIdempotencyKey }
+            : input;
+
+        const result = await recordManualBall(
+          matchId,
+          effectiveInput,
+          {
+            publisher,
+            commentaryService,
+          },
+          req.user?.userId,
+        );
         res.status(201).json(result);
       } catch (error) {
         next(error);
