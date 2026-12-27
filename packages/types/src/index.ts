@@ -553,7 +553,15 @@ export type WsMatchEvent =
   | WsVoiceCommentaryEvent
   | WsLeaderboardEvent;
 
-export type CommentarySource = 'GEMINI' | 'GROQ' | 'OPENROUTER' | 'BEDROCK' | 'FALLBACK';
+export type CommentarySource =
+  | 'AI_GENERATED'
+  | 'DETERMINISTIC_FALLBACK'
+  | 'PRERECORDED_FALLBACK'
+  | 'GEMINI'
+  | 'GROQ'
+  | 'OPENROUTER'
+  | 'BEDROCK'
+  | 'FALLBACK';
 
 export interface BallCommentaryDto {
   id: string;

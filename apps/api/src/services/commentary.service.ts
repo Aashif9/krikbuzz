@@ -7,8 +7,13 @@ import {
   sharedAiControlService,
   type AiControlService,
 } from './aiControl.service';
-import { createDefaultAiProvider, type AiProvider } from './aiProvider.service';
 import {
+  createDefaultAiProvider,
+  isFeatureProviderConfigured,
+  type AiProvider,
+} from './aiProvider.service';
+import {
+  AiProviderCallError,
   sharedAiWorkloadManager,
   type AiWorkloadManager,
 } from './aiWorkloadManager.service';
@@ -198,6 +203,18 @@ async function buildBallCommentaryPrompt(
   return `Delivery facts:\n${JSON.stringify(facts)}`;
 }
 
+const DEFAULT_QUOTA_COOLDOWN_MS = 60_000;
+
+function isQuotaExceededError(error: unknown): boolean {
+  if (error instanceof AiProviderCallError && error.httpStatus === 429) {
+    return true;
+  }
+  if (error instanceof Error) {
+    return /\b429\b|quota|rate.?limit|resource.?exhausted/i.test(error.message);
+  }
+  return false;
+}
+
 export class CommentaryService {
   private readonly aiProvider: AiProvider;
   private readonly hasExplicitAiProvider: boolean;
@@ -206,8 +223,10 @@ export class CommentaryService {
   private readonly aiControlService: AiControlService;
   private readonly workloadManager: AiWorkloadManager;
   private readonly requireActiveViewers: boolean;
+  private readonly quotaCooldownMs: number;
   private readonly redis: Redis | null;
   private readonly inFlightKeys = new Set<string>();
+  private quotaCooldownUntilMs = 0;
 
   constructor(
     options: {
@@ -217,6 +236,7 @@ export class CommentaryService {
       aiControlService?: AiControlService;
       workloadManager?: AiWorkloadManager;
       requireActiveViewers?: boolean;
+      quotaCooldownMs?: number;
       redisUrl?: string;
     } = {},
   ) {
@@ -227,9 +247,14 @@ export class CommentaryService {
     this.aiControlService = options.aiControlService ?? sharedAiControlService;
     this.workloadManager = options.workloadManager ?? sharedAiWorkloadManager;
     this.requireActiveViewers = options.requireActiveViewers ?? true;
+    this.quotaCooldownMs = options.quotaCooldownMs ?? DEFAULT_QUOTA_COOLDOWN_MS;
     this.redis = options.redisUrl
       ? createRedisClient(options.redisUrl, 'CommentaryService')
       : null;
+  }
+
+  isInQuotaCooldown(): boolean {
+    return Date.now() < this.quotaCooldownUntilMs;
   }
 
   async onFirstViewerJoined(matchId: string): Promise<void> {
@@ -329,9 +354,13 @@ export class CommentaryService {
       let text: string;
       let source: CommentarySource;
 
-      if (!this.hasExplicitAiProvider) {
+      const providerConfigured =
+        this.hasExplicitAiProvider ||
+        isFeatureProviderConfigured(settings.commentaryProvider, 'COMMENTARY');
+
+      if (!providerConfigured || this.isInQuotaCooldown()) {
         text = buildDeterministicCommentary(ball, eventType);
-        source = 'FALLBACK';
+        source = 'DETERMINISTIC_FALLBACK';
       } else {
         try {
           const prompt = await buildBallCommentaryPrompt(matchId, ball, eventType);
@@ -346,11 +375,21 @@ export class CommentaryService {
             model: settings.commentaryModel,
             matchId,
           });
-          text = generated.replace(/\s+/g, ' ').slice(0, 280);
-          source = settings.commentaryProvider;
-        } catch {
+          const normalized = generated.replace(/\s+/g, ' ').trim().slice(0, 280);
+          if (!normalized) {
+            text = buildDeterministicCommentary(ball, eventType);
+            source = 'DETERMINISTIC_FALLBACK';
+          } else {
+            this.quotaCooldownUntilMs = 0;
+            text = normalized;
+            source = 'AI_GENERATED';
+          }
+        } catch (error) {
+          if (isQuotaExceededError(error) && this.quotaCooldownMs > 0) {
+            this.quotaCooldownUntilMs = Date.now() + this.quotaCooldownMs;
+          }
           text = buildDeterministicCommentary(ball, eventType);
-          source = 'FALLBACK';
+          source = 'DETERMINISTIC_FALLBACK';
         }
       }
 
@@ -399,6 +438,7 @@ export class CommentaryService {
               seq: ball.seq,
               text: dto.text,
               eventType,
+              isAiGenerated: dto.source === 'AI_GENERATED',
               providerId: settings.ttsProvider,
               model: settings.ttsModel,
               voiceName: settings.ttsVoice,

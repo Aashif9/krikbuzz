@@ -64,7 +64,8 @@ export class AiProviderCallError extends Error {
 }
 
 export function isTransientHttpStatus(status: number): boolean {
-  return status === 429 || status >= 500;
+  // Retry 5xx server errors; never repeatedly retry 429 quota-exceeded responses.
+  return status >= 500;
 }
 
 interface QueuedTask<T> {

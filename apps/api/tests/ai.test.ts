@@ -108,7 +108,7 @@ describe('AI Features: Ball Commentary, Ask the Match & Moderation', () => {
         const saved = await service.generateAndPublishForBall(MATCH_ID, SAMPLE_BALL);
 
         expect(saved).not.toBeNull();
-        expect(saved?.source).toBe('GEMINI');
+        expect(saved?.source).toBe('AI_GENERATED');
         expect(saved?.text).toBe('Cracking boundary through the covers!');
         expect(receivedPrompt).toContain('"runsScored":4');
         expect(receivedPrompt).toContain('India');
@@ -146,7 +146,7 @@ describe('AI Features: Ball Commentary, Ask the Match & Moderation', () => {
       const first = await service.generateAndPublishForBall(MATCH_ID, SAMPLE_BALL);
 
       expect(first).not.toBeNull();
-      expect(first?.source).toBe('FALLBACK');
+      expect(first?.source).toBe('DETERMINISTIC_FALLBACK');
       expect(first?.text).toContain('FOUR');
 
       const duplicate = await service.generateAndPublishForBall(MATCH_ID, SAMPLE_BALL);
@@ -191,12 +191,12 @@ describe('AI Features: Ball Commentary, Ask the Match & Moderation', () => {
       const r4 = await service.generateAndPublishForBall(MATCH_ID, fourBall);
       const r5 = await service.generateAndPublishForBall(MATCH_ID, sixBall);
       const r6 = await service.generateAndPublishForBall(MATCH_ID, wicketBall);
-      expect(r1?.source).toBe('GEMINI');
-      expect(r2?.source).toBe('GEMINI');
-      expect(r3?.source).toBe('GEMINI');
-      expect(r4?.source).toBe('GEMINI');
-      expect(r5?.source).toBe('GEMINI');
-      expect(r6?.source).toBe('GEMINI');
+      expect(r1?.source).toBe('AI_GENERATED');
+      expect(r2?.source).toBe('AI_GENERATED');
+      expect(r3?.source).toBe('AI_GENERATED');
+      expect(r4?.source).toBe('AI_GENERATED');
+      expect(r5?.source).toBe('AI_GENERATED');
+      expect(r6?.source).toBe('AI_GENERATED');
       expect(aiCalls).toBe(6);
     });
   });

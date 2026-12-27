@@ -35,6 +35,7 @@ export interface VoiceCommentaryInput {
   seq: number;
   text: string;
   eventType: CommentaryEventType;
+  isAiGenerated?: boolean;
   providerId?: TtsProviderId;
   model?: string;
   voiceName?: string;

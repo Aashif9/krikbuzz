@@ -632,7 +632,7 @@ export function HomeClient({
         <div className="space-y-3 lg:col-span-4 lg:border-l lg:border-light-outline lg:pl-7">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-lg font-bold text-light-on-surface">
-              Match Commentary
+              Live Commentary
             </h2>
             <Link
               href={

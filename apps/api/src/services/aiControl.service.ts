@@ -18,6 +18,7 @@ import { logger } from '../utils/logger';
 import { createRedisClient } from '../utils/redis';
 import {
   getProviderCatalog,
+  isFeatureProviderConfigured,
   isProviderConfigured,
   isValidProviderModel,
 } from './aiProvider.service';
@@ -676,7 +677,7 @@ export class AiControlService {
         commentary: this.resolveFeatureStatus(
           'COMMENTARY',
           commentaryEffective,
-          isProviderConfigured(settings.commentaryProvider),
+          isFeatureProviderConfigured(settings.commentaryProvider, 'COMMENTARY'),
           {
             requiresViewers: true,
             totalActiveViewers: viewers.totalActiveViewers,
@@ -685,17 +686,20 @@ export class AiControlService {
         askMatch: this.resolveFeatureStatus(
           'ASK_MATCH',
           askMatchEffective,
-          isProviderConfigured(settings.askMatchProvider),
+          isFeatureProviderConfigured(settings.askMatchProvider, 'ASK_MATCH'),
         ),
         chatModeration: this.resolveFeatureStatus(
           'CHAT_MODERATION',
           moderationEffective,
-          isProviderConfigured(settings.moderationProvider),
+          isFeatureProviderConfigured(
+            settings.moderationProvider,
+            'CHAT_MODERATION',
+          ),
         ),
         summary: this.resolveFeatureStatus(
           'SUMMARY',
           summaryEffective,
-          isProviderConfigured(settings.commentaryProvider),
+          isFeatureProviderConfigured(settings.commentaryProvider, 'SUMMARY'),
         ),
         voice: {
           configured: ttsConfigured,

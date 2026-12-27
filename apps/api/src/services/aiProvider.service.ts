@@ -129,6 +129,24 @@ export function isProviderConfigured(providerId: AiProviderId): boolean {
   return getProviderCatalog().some((p) => p.id === providerId && p.configured);
 }
 
+export function isFeatureProviderConfigured(
+  providerId: AiProviderId,
+  feature: AiFeature,
+): boolean {
+  if (providerId !== 'GEMINI') {
+    return isProviderConfigured(providerId);
+  }
+  switch (feature) {
+    case 'CHAT_MODERATION':
+      return Boolean(env.geminiChatModerationApiKey ?? env.geminiApiKey);
+    case 'ASK_MATCH':
+      return Boolean(env.geminiAskMatchApiKey ?? env.geminiApiKey);
+    case 'COMMENTARY':
+    case 'SUMMARY':
+      return Boolean(env.geminiCommentaryApiKey ?? env.geminiApiKey);
+  }
+}
+
 export function isValidProviderModel(
   providerId: AiProviderId,
   model: string,
