@@ -88,15 +88,25 @@ export function FanChatPanel({
   return (
     <section
       aria-label="Live fan chat"
-      className="flex flex-col rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm dark:border-outline dark:bg-surface-card sm:p-6"
+      className="flex flex-col rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm sm:p-6"
     >
-      <div className="border-b border-light-outline pb-4 dark:border-outline">
-        <h2 className="font-display text-lg font-bold text-light-on-surface dark:text-on-surface">
-          Fan Chat
-        </h2>
-        <p className="mt-0.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
-          AI-moderated • Max 5 messages per 10 seconds
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-light-outline pb-4">
+        <div>
+          <h2 className="font-display text-lg font-bold text-light-on-surface">
+            Fan Chat
+          </h2>
+          <p className="mt-0.5 text-xs text-light-on-surface-muted">
+            Realtime match chat • AI-moderated • Max 5 messages per 10 seconds
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full border border-light-primary/30 bg-light-primary-container px-2.5 py-0.5 text-[11px] font-semibold text-light-on-primary-container">
+            AI Moderated
+          </span>
+          <span className="rounded-full border border-light-outline bg-light-surface-elevated px-2.5 py-0.5 font-mono text-[11px] font-semibold text-light-on-surface-muted">
+            {messages.length}
+          </span>
+        </div>
       </div>
 
       <div
@@ -145,27 +155,33 @@ export function FanChatPanel({
           Only fan accounts can send chat messages.
         </div>
       ) : (
-        <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 flex gap-2">
-          <label htmlFor="chat-input" className="sr-only">
-            Chat message
-          </label>
-          <input
-            id="chat-input"
-            type="text"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            maxLength={280}
-            placeholder="Share your thoughts on the match..."
-            disabled={sending}
-            className="flex-1 rounded border border-light-outline bg-light-surface px-3.5 py-2.5 text-sm text-light-on-surface placeholder:text-light-on-surface-muted focus:border-light-primary focus:outline-none dark:border-outline dark:bg-surface dark:text-on-surface dark:placeholder:text-on-surface-muted dark:focus:border-primary"
-          />
-          <button
-            type="submit"
-            disabled={sending || text.trim().length === 0}
-            className="rounded bg-light-primary px-4 py-2.5 text-sm font-bold text-light-on-primary transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-primary dark:text-on-primary"
-          >
-            {sending ? 'Sending...' : 'Send'}
-          </button>
+        <form onSubmit={(e) => void handleSubmit(e)} className="mt-4 space-y-1.5">
+          <div className="flex gap-2">
+            <label htmlFor="chat-input" className="sr-only">
+              Chat message
+            </label>
+            <input
+              id="chat-input"
+              type="text"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              maxLength={280}
+              placeholder="Share your thoughts on the match..."
+              disabled={sending}
+              className="flex-1 rounded border border-light-outline bg-light-surface px-3.5 py-2.5 text-sm text-light-on-surface placeholder:text-light-on-surface-muted focus:border-light-primary focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={sending || text.trim().length === 0}
+              className="rounded bg-light-primary px-4 py-2.5 text-sm font-bold text-light-on-primary transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {sending ? 'Sending...' : 'Send'}
+            </button>
+          </div>
+          <div className="flex items-center justify-between text-[11px] text-light-on-surface-muted">
+            <span>Abusive language is automatically blocked.</span>
+            <span className="font-mono">{text.length}/280</span>
+          </div>
         </form>
       )}
 

@@ -78,7 +78,7 @@ const nodeEnv = process.env.NODE_ENV ?? 'development';
 const corsOrigins = parseCorsOrigins(process.env.CORS_ORIGIN, nodeEnv);
 const s3Bucket = process.env.S3_BUCKET?.trim() || undefined;
 
-const defaultGeminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+const defaultGeminiModel = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash-lite';
 
 function parseTtsAudioFormat(raw: string | undefined): VoiceCommentaryAudioFormat {
   const normalized = raw?.trim().toUpperCase();

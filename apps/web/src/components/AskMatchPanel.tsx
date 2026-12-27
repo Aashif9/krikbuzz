@@ -15,18 +15,16 @@ interface QaHistoryEntry {
 }
 
 const SUGGESTED_QUESTIONS = [
+  'Who is the top scorer?',
   'What is the current score?',
   'Who is batting right now?',
   'How many runs are needed to win?',
   'What is the current run rate?',
-  'Who scored the most runs?',
   'Who took the most wickets?',
   'How many runs were scored in the last over?',
   'What is the required run rate?',
   'How many wickets are remaining?',
   'What happened in the previous over?',
-  'How is the batting team performing?',
-  'What is the current match situation?',
 ];
 
 export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
@@ -87,13 +85,18 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
       aria-label="Ask the match"
       className="space-y-4 rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm dark:border-outline dark:bg-surface-card sm:p-6"
     >
-      <div className="border-b border-light-outline pb-4 dark:border-outline">
-        <h2 className="font-display text-lg font-bold text-light-on-surface dark:text-on-surface">
-          Ask the Match
-        </h2>
-        <p className="mt-0.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
-          Answers are grounded strictly in verified match facts stored in PostgreSQL
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-light-outline pb-4">
+        <div>
+          <h2 className="font-display text-lg font-bold text-light-on-surface">
+            Ask the Match
+          </h2>
+          <p className="mt-0.5 text-xs text-light-on-surface-muted">
+            Answers are grounded strictly in verified match data; unsupported questions are declined
+          </p>
+        </div>
+        <span className="rounded-full border border-light-secondary/30 bg-light-secondary-container px-2.5 py-0.5 text-[11px] font-semibold text-light-on-secondary-container">
+          Verified Match Data
+        </span>
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -113,35 +116,51 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
         ))}
       </div>
 
-      <form onSubmit={handleSubmit} className="flex gap-2">
-        <label htmlFor="ask-input" className="sr-only">
-          Ask a question about this match
-        </label>
-        <input
-          id="ask-input"
-          type="text"
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          maxLength={300}
-          placeholder="Ask about score, batters, bowlers, run rate..."
-          disabled={loading}
-          className="flex-1 rounded border border-light-outline bg-light-surface px-3.5 py-2.5 text-sm text-light-on-surface placeholder:text-light-on-surface-muted focus:border-light-primary focus:outline-none dark:border-outline dark:bg-surface dark:text-on-surface dark:placeholder:text-on-surface-muted dark:focus:border-primary"
-        />
-        <button
-          type="submit"
-          disabled={loading || question.trim().length < 3}
-          className="rounded bg-light-primary px-4 py-2.5 text-sm font-bold text-light-on-primary transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-primary dark:text-on-primary"
-        >
-          {loading ? 'Asking...' : 'Ask AI'}
-        </button>
+      <form onSubmit={handleSubmit} className="space-y-1.5">
+        <div className="flex gap-2">
+          <label htmlFor="ask-input" className="sr-only">
+            Ask a question about this match
+          </label>
+          <input
+            id="ask-input"
+            type="text"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            maxLength={300}
+            placeholder="Ask about top scorer, score, wickets, overs, run rate..."
+            disabled={loading}
+            className="flex-1 rounded border border-light-outline bg-light-surface px-3.5 py-2.5 text-sm text-light-on-surface placeholder:text-light-on-surface-muted focus:border-light-primary focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={loading || question.trim().length < 3}
+            className="rounded bg-light-primary px-4 py-2.5 text-sm font-bold text-light-on-primary transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {loading ? 'Asking...' : 'Ask AI'}
+          </button>
+        </div>
+        <div className="flex items-center justify-between text-[11px] text-light-on-surface-muted">
+          <span>Only facts recorded in this match are used.</span>
+          <span className="font-mono">{question.length}/300</span>
+        </div>
       </form>
 
       {answer && (
-        <div className="rounded-r border-l-2 border-light-secondary bg-light-secondary-container/40 p-4 dark:border-secondary dark:bg-secondary-container/40">
-          <p className="text-xs font-bold uppercase tracking-wider text-light-secondary dark:text-secondary">
-            Krikbuzz AI
+        <div
+          className={`rounded-r border-l-2 p-4 ${
+            answer.toLowerCase().includes('not available') ||
+            answer.toLowerCase().includes('cannot answer')
+              ? 'border-light-warning bg-light-warning-container/40'
+              : 'border-light-secondary bg-light-secondary-container/40'
+          }`}
+        >
+          <p className="text-xs font-bold uppercase tracking-wider text-light-secondary">
+            {answer.toLowerCase().includes('not available') ||
+            answer.toLowerCase().includes('cannot answer')
+              ? 'Data Unavailable'
+              : 'Krikbuzz AI • Grounded Answer'}
           </p>
-          <p className="mt-1.5 text-sm leading-relaxed text-light-on-surface dark:text-on-surface">
+          <p className="mt-1.5 text-sm leading-relaxed text-light-on-surface">
             {answer}
           </p>
         </div>
