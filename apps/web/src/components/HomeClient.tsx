@@ -415,7 +415,7 @@ export function HomeClient({
                   <div className="flex items-center justify-between gap-2 text-xs text-light-on-surface-muted">
                     <span className="truncate">Innings {match.currentInnings}</span>
                     <span className="shrink-0 font-mono text-[11px]">
-                      {match.id}
+                      {match.format ?? 'T20'}
                     </span>
                   </div>
 

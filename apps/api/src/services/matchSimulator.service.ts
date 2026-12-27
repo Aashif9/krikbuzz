@@ -122,6 +122,11 @@ export async function resetDemoMatch(): Promise<void> {
       },
     });
 
+    // Delete fan chat messages for the completed match cycle.
+    await tx.chatMessage.deleteMany({
+      where: { matchId: DEMO_MATCH_ID },
+    });
+
     await tx.match.update({
       where: { id: DEMO_MATCH_ID },
       data: {

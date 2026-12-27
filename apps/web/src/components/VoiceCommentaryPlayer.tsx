@@ -71,6 +71,7 @@ export function VoiceCommentaryPlayer({
   const isPlayingRef = useRef(false);
   const enabledAtMsRef = useRef<number>(Date.now());
   const baselineSeqRef = useRef<number>(initialMaxSeq);
+  const prevMatchIdRef = useRef<string>(matchId);
 
   if (!selectorRef.current) {
     selectorRef.current = new CommentaryAudioSelector();
@@ -79,40 +80,17 @@ export function VoiceCommentaryPlayer({
     arbitratorRef.current = new DeliveryAudioArbitrator(MAX_QUEUE_SIZE);
   }
 
-  // Restore persisted user mute/volume preferences safely on client mount.
+  // Voice commentary is always unmuted at full player volume; device volume controls loudness.
   useEffect(() => {
+    setMuted(false);
+    setVolume(1);
     try {
-      const savedMuted = window.localStorage.getItem(STORAGE_MUTED_KEY);
-      if (savedMuted === 'true' || savedMuted === 'false') {
-        setMuted(savedMuted === 'true');
-      }
-      const savedVol = window.localStorage.getItem(STORAGE_VOLUME_KEY);
-      if (savedVol !== null) {
-        const parsed = Number.parseFloat(savedVol);
-        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) {
-          setVolume(parsed);
-        }
-      }
+      window.localStorage.removeItem(STORAGE_MUTED_KEY);
+      window.localStorage.removeItem(STORAGE_VOLUME_KEY);
     } catch {
       // Ignore storage access restrictions.
     }
   }, []);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_MUTED_KEY, String(muted));
-    } catch {
-      // Ignore storage access restrictions.
-    }
-  }, [muted]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_VOLUME_KEY, String(volume));
-    } catch {
-      // Ignore storage access restrictions.
-    }
-  }, [volume]);
 
   useEffect(() => {
     if (initialMaxSeq > baselineSeqRef.current) {
@@ -135,16 +113,19 @@ export function VoiceCommentaryPlayer({
     setStatus(nextStatus);
   }, []);
 
-  // Clear queue, delivery tracking, and stop audio when switching matches.
+  // Clear queue and delivery tracking only when switching to a different match.
   useEffect(() => {
+    if (prevMatchIdRef.current === matchId) {
+      return;
+    }
+    prevMatchIdRef.current = matchId;
     arbitratorRef.current?.reset();
     baselineSeqRef.current = initialMaxSeq;
     setErrorMsg(null);
     setPaused(false);
-    setEnabled(false);
     setTtsUnavailable(false);
-    stopAndClear('Off');
-  }, [matchId, initialMaxSeq, stopAndClear]);
+    stopAndClear(enabled ? 'Listening' : 'Off');
+  }, [matchId, initialMaxSeq, enabled, stopAndClear]);
 
   // Avoid replaying queued stale clips accumulated while the tab was hidden.
   useEffect(() => {

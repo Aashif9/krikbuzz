@@ -78,6 +78,11 @@ function MatchCentreContent({ matchId }: { matchId: string }) {
 
   const [activeTab, setActiveTab] = useState<MatchTabId>(parseMatchTab(tabParam));
   const initialMaxSeqRef = useRef<number | null>(null);
+  const shownResultKeyRef = useRef<string | null>(null);
+  const [resultPopup, setResultPopup] = useState<{
+    title: string;
+    subtitle: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!loading && initialMaxSeqRef.current === null) {
@@ -89,6 +94,32 @@ function MatchCentreContent({ matchId }: { matchId: string }) {
   useEffect(() => {
     setActiveTab(parseMatchTab(tabParam));
   }, [tabParam]);
+
+  useEffect(() => {
+    if (!match || match.status !== 'COMPLETED') {
+      return;
+    }
+    const inn1 = match.innings.find((i) => i.inningsNumber === 1);
+    const inn2 = match.innings.find((i) => i.inningsNumber === 2);
+    const resultKey = `${match.id}:${inn1?.runs ?? 0}-${inn1?.wickets ?? 0}:${inn2?.runs ?? 0}-${inn2?.wickets ?? 0}:${match.resultText ?? ''}`;
+    if (shownResultKeyRef.current === resultKey) {
+      return;
+    }
+    shownResultKeyRef.current = resultKey;
+
+    const title = match.winnerTeam
+      ? `${match.winnerTeam} Won!`
+      : 'Match Completed';
+    const subtitle =
+      match.resultText ??
+      (match.winnerTeam ? `${match.winnerTeam} won the match.` : 'Full time.');
+
+    setResultPopup({ title, subtitle });
+    const timer = setTimeout(() => {
+      setResultPopup(null);
+    }, 10000);
+    return () => clearTimeout(timer);
+  }, [match]);
 
   if (loading) {
     return <MatchCentreSkeleton />;
@@ -127,6 +158,37 @@ function MatchCentreContent({ matchId }: { matchId: string }) {
 
   return (
     <div className="overflow-x-hidden">
+      {resultPopup && (
+        <div
+          role="dialog"
+          aria-modal="false"
+          aria-label="Match result"
+          className="fixed inset-x-4 bottom-20 z-50 mx-auto max-w-md rounded-lg border-2 border-primary bg-surface p-4 text-on-surface shadow-xl sm:bottom-6"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-primary">
+                Match Result
+              </p>
+              <h2 className="mt-0.5 font-display text-lg font-bold text-on-surface">
+                {resultPopup.title}
+              </h2>
+              <p className="mt-1 text-xs text-on-surface-muted">
+                {resultPopup.subtitle}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setResultPopup(null)}
+              aria-label="Dismiss match result"
+              className="rounded px-2 py-1 text-xs font-semibold text-on-surface-muted hover:bg-surface-elevated hover:text-on-surface"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
       <BroadcastScoreboard
         match={match}
         activeTab={activeTab}

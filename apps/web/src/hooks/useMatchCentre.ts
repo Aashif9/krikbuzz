@@ -216,8 +216,29 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
 
   const handleBall = useCallback(
     (event: WsBallEvent) => {
-      setMatch(event.match);
+      setMatch((prevMatch) => {
+        if (
+          prevMatch &&
+          prevMatch.status === 'COMPLETED' &&
+          event.match.status === 'LIVE' &&
+          event.match.currentInnings === 1
+        ) {
+          setChatMessages([]);
+          setCommentariesBySeq({});
+        }
+        return event.match;
+      });
       setBalls((prev) => {
+        const last = prev.length > 0 ? prev[prev.length - 1] : null;
+        if (
+          last &&
+          (event.ball.innings < last.innings ||
+            (event.ball.innings === last.innings &&
+              event.ball.over < last.over))
+        ) {
+          setChatMessages([]);
+          setCommentariesBySeq({});
+        }
         if (prev.some((b) => b.seq === event.ball.seq)) {
           return prev;
         }
@@ -254,7 +275,18 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
 
   const handleMatchState = useCallback(
     (event: WsMatchStateEvent) => {
-      setMatch(event.match);
+      setMatch((prevMatch) => {
+        if (
+          prevMatch &&
+          prevMatch.status === 'COMPLETED' &&
+          event.match.status === 'LIVE' &&
+          event.match.currentInnings === 1
+        ) {
+          setChatMessages([]);
+          setCommentariesBySeq({});
+        }
+        return event.match;
+      });
       void refreshScorecard();
     },
     [refreshScorecard],
