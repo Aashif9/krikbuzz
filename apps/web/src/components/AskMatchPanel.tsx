@@ -72,18 +72,10 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
       aria-label="Ask the match"
       className="space-y-4 rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm dark:border-outline dark:bg-surface-card sm:p-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-light-outline pb-4">
-        <div>
-          <h2 className="font-display text-lg font-bold text-light-on-surface">
-            Ask the Match
-          </h2>
-          <p className="mt-0.5 text-xs text-light-on-surface-muted">
-            Ask about this match or cricket rules — match answers use verified match data
-          </p>
-        </div>
-        <span className="rounded-full border border-light-secondary/30 bg-light-secondary-container px-2.5 py-0.5 text-[11px] font-semibold text-light-on-secondary-container">
-          Verified Match Data
-        </span>
+      <div className="border-b border-light-outline pb-3">
+        <h2 className="font-display text-lg font-bold text-light-on-surface">
+          Ask the Match
+        </h2>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-1.5">
@@ -109,8 +101,7 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
             {loading ? 'Asking...' : 'Ask'}
           </button>
         </div>
-        <div className="flex items-center justify-between text-[11px] text-light-on-surface-muted">
-          <span>Match statistics use only recorded match facts.</span>
+        <div className="flex justify-end text-[11px] text-light-on-surface-muted">
           <span className="font-mono">{question.length}/300</span>
         </div>
       </form>

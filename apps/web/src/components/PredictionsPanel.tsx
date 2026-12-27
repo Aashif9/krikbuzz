@@ -275,7 +275,7 @@ export function PredictionsPanel({
         ) : (
           <div className="space-y-4">
             <div
-              className="grid grid-cols-1 gap-3 sm:grid-cols-3"
+              className="grid grid-cols-3 gap-2 sm:gap-3"
               role="radiogroup"
               aria-label="Run bucket"
             >
@@ -289,13 +289,13 @@ export function PredictionsPanel({
                     aria-checked={active}
                     disabled={isWindowClosed || submitting}
                     onClick={() => setSelectedBucket(bucket.value)}
-                    className={`rounded border p-4 text-left transition ${
+                    className={`rounded border px-2 py-3 text-center transition sm:p-4 sm:text-left ${
                       active
                         ? 'border-2 border-light-primary bg-light-primary-container/50 text-light-on-primary-container dark:border-primary dark:bg-primary-container/50 dark:text-on-primary-container'
                         : 'border-light-outline bg-light-surface text-light-on-surface hover:border-light-primary dark:border-outline dark:bg-surface dark:text-on-surface dark:hover:border-primary'
                     } disabled:cursor-not-allowed disabled:opacity-50`}
                   >
-                    <p className="font-mono text-base font-bold">{bucket.label}</p>
+                    <p className="font-mono text-sm font-bold sm:text-base">{bucket.label}</p>
                   </button>
                 );
               })}
@@ -337,15 +337,10 @@ export function PredictionsPanel({
           aria-label="Prediction history"
           className="rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm dark:border-outline dark:bg-surface-card sm:p-6"
         >
-          <div className="flex items-center justify-between gap-3 border-b border-light-outline pb-4 dark:border-outline">
-            <div>
-              <h3 className="font-display text-base font-bold text-light-on-surface dark:text-on-surface">
-                Your Prediction History
-              </h3>
-              <p className="mt-0.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
-                Track pending, locked, and scored predictions for this match
-              </p>
-            </div>
+          <div className="flex items-center justify-between gap-3 border-b border-light-outline pb-3 dark:border-outline">
+            <h3 className="font-display text-base font-bold text-light-on-surface dark:text-on-surface">
+              Your Prediction History
+            </h3>
             <button
               type="button"
               onClick={() => void loadPredictions()}
@@ -370,42 +365,77 @@ export function PredictionsPanel({
               You have not submitted any predictions for this match yet.
             </p>
           ) : (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-light-outline text-xs uppercase text-light-on-surface-muted dark:border-outline dark:text-on-surface-muted">
-                    <th className="py-2 pr-3">Innings / Over</th>
-                    <th className="py-2 pr-3">Predicted</th>
-                    <th className="py-2 pr-3">Actual</th>
-                    <th className="py-2 pr-3">Status</th>
-                    <th className="py-2 text-right">Points</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-light-outline dark:divide-outline">
-                  {predictions.map((item) => (
-                    <tr key={item.id}>
-                      <td className="py-2.5 pr-3 font-mono text-xs font-semibold text-light-on-surface dark:text-on-surface">
-                        Inn {item.innings} • Ov {item.over}
-                      </td>
-                      <td className="py-2.5 pr-3 font-mono font-bold text-light-on-surface dark:text-on-surface">
-                        {item.bucket}
-                      </td>
-                      <td className="py-2.5 pr-3 font-mono text-xs text-light-on-surface-muted dark:text-on-surface-muted">
-                        {item.actualBucket
-                          ? `${item.actualBucket}${item.actualRuns !== null ? ` (${item.actualRuns} runs)` : ''}`
-                          : '—'}
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        <StatusBadge status={item.status} />
-                      </td>
-                      <td className="py-2.5 text-right font-mono font-bold tabular-nums text-light-primary dark:text-primary">
+            <>
+              <div className="mt-3 divide-y divide-light-outline sm:hidden dark:divide-outline">
+                {predictions.map((item) => (
+                  <div key={item.id} className="space-y-1.5 py-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-light-on-surface dark:text-on-surface">
+                        Inn {item.innings} • Over {item.over}
+                      </span>
+                      <StatusBadge status={item.status} />
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-light-on-surface-muted dark:text-on-surface-muted">
+                        Pick:{' '}
+                        <strong className="font-mono text-light-on-surface dark:text-on-surface">
+                          {item.bucket}
+                        </strong>
+                        {item.actualBucket && (
+                          <>
+                            {' • Actual: '}
+                            <strong className="font-mono text-light-on-surface dark:text-on-surface">
+                              {item.actualBucket}
+                            </strong>
+                            {item.actualRuns !== null ? ` (${item.actualRuns})` : ''}
+                          </>
+                        )}
+                      </span>
+                      <span className="shrink-0 font-mono font-bold tabular-nums text-light-primary dark:text-primary">
                         {item.points !== null ? `${item.points} pts` : '—'}
-                      </td>
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-4 hidden overflow-x-auto sm:block">
+                <table className="w-full border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-light-outline text-xs uppercase text-light-on-surface-muted dark:border-outline dark:text-on-surface-muted">
+                      <th className="py-2 pr-3 whitespace-nowrap">Innings / Over</th>
+                      <th className="py-2 pr-3 whitespace-nowrap">Predicted</th>
+                      <th className="py-2 pr-3 whitespace-nowrap">Actual</th>
+                      <th className="py-2 pr-3 whitespace-nowrap">Status</th>
+                      <th className="py-2 text-right whitespace-nowrap">Points</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-light-outline dark:divide-outline">
+                    {predictions.map((item) => (
+                      <tr key={item.id}>
+                        <td className="py-2.5 pr-3 whitespace-nowrap font-mono text-xs font-semibold text-light-on-surface dark:text-on-surface">
+                          Inn {item.innings} • Ov {item.over}
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap font-mono font-bold text-light-on-surface dark:text-on-surface">
+                          {item.bucket}
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap font-mono text-xs text-light-on-surface-muted dark:text-on-surface-muted">
+                          {item.actualBucket
+                            ? `${item.actualBucket}${item.actualRuns !== null ? ` (${item.actualRuns} runs)` : ''}`
+                            : '—'}
+                        </td>
+                        <td className="py-2.5 pr-3 whitespace-nowrap">
+                          <StatusBadge status={item.status} />
+                        </td>
+                        <td className="py-2.5 text-right whitespace-nowrap font-mono font-bold tabular-nums text-light-primary dark:text-primary">
+                          {item.points !== null ? `${item.points} pts` : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </section>
       )}
