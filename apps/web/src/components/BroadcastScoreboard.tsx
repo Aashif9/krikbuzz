@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { MatchDto } from '@krikbuzz/types';
 import { TeamFlag } from '@/components/TeamFlag';
 
@@ -15,6 +16,7 @@ interface BroadcastScoreboardProps {
   activeTab: MatchTabId;
   onTabChange: (tab: MatchTabId) => void;
   hasSequenceGap: boolean;
+  rightSlot?: ReactNode;
 }
 
 function getTeamCode(teamName: string): string {
@@ -69,6 +71,7 @@ export function BroadcastScoreboard({
   activeTab,
   onTabChange,
   hasSequenceGap,
+  rightSlot,
 }: BroadcastScoreboardProps) {
   const innings1 = match.innings.find((inn) => inn.inningsNumber === 1);
   const activeInnings =
@@ -202,33 +205,36 @@ export function BroadcastScoreboard({
         </div>
 
         {/* Sub-Navigation Tabs */}
-        <div
-          className="flex items-center gap-6 border-t border-outline pt-0.5 overflow-x-auto"
-          role="tablist"
-          aria-label="Match Centre views"
-        >
-          {TABS.map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => onTabChange(tab.id)}
-                className={`py-3 border-b-2 text-label-md flex items-center gap-1.5 shrink-0 transition-colors focus:outline-none ${
-                  isActive
-                    ? 'border-primary text-on-surface font-semibold'
-                    : 'border-transparent text-on-surface-muted hover:text-on-surface'
-                }`}
-              >
-                {tab.liveDot && match.status === 'LIVE' && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
-                )}
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+        <div className="flex items-center justify-between gap-3 border-t border-outline pt-0.5">
+          <div
+            className="flex items-center gap-6 overflow-x-auto"
+            role="tablist"
+            aria-label="Match Centre views"
+          >
+            {TABS.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => onTabChange(tab.id)}
+                  className={`py-3 border-b-2 text-label-md flex items-center gap-1.5 shrink-0 transition-colors focus:outline-none ${
+                    isActive
+                      ? 'border-primary text-on-surface font-semibold'
+                      : 'border-transparent text-on-surface-muted hover:text-on-surface'
+                  }`}
+                >
+                  {tab.liveDot && match.status === 'LIVE' && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
+                  )}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          {rightSlot && <div className="shrink-0 py-1.5">{rightSlot}</div>}
         </div>
       </div>
     </section>

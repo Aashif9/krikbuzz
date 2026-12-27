@@ -401,117 +401,55 @@ export function VoiceCommentaryPlayer({
   }
 
   return (
-    <section
-      aria-label="Live voice commentary"
-      className="rounded-md border border-light-outline bg-light-surface-card px-4 py-2.5 shadow-sm dark:border-outline dark:bg-surface-card"
+    <button
+      type="button"
+      onClick={handleToggleEnable}
+      aria-pressed={enabled}
+      aria-label={
+        enabled ? 'Disable voice commentary' : 'Enable voice commentary'
+      }
+      title={
+        enabled ? 'Disable voice commentary' : 'Enable voice commentary'
+      }
+      className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border transition ${
+        enabled
+          ? 'border-primary bg-primary text-on-primary'
+          : 'border-outline bg-surface-elevated text-on-surface-muted hover:border-primary hover:text-on-surface'
+      }`}
     >
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleToggleEnable}
-            aria-pressed={enabled}
-            aria-label={
-              enabled ? 'Disable voice commentary' : 'Enable voice commentary'
-            }
-            title={
-              enabled ? 'Disable voice commentary' : 'Enable voice commentary'
-            }
-            className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border transition ${
-              enabled
-                ? 'border-light-primary bg-light-primary text-light-on-primary dark:border-primary dark:bg-primary dark:text-on-primary'
-                : 'border-light-outline bg-light-surface text-light-on-surface-muted hover:border-light-primary dark:border-outline dark:bg-surface dark:text-on-surface-muted dark:hover:border-primary'
-            }`}
-          >
-            {enabled ? (
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="h-4 w-4"
-                aria-hidden="true"
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-              </svg>
-            ) : (
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="h-4 w-4"
-                aria-hidden="true"
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <line x1="23" y1="9" x2="17" y2="15" />
-                <line x1="17" y1="9" x2="23" y2="15" />
-              </svg>
-            )}
-          </button>
-
-          <div className="flex items-center gap-2 text-xs">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                status === 'Speaking'
-                  ? 'animate-pulse bg-light-primary motion-reduce:animate-none dark:bg-primary'
-                  : status === 'Error'
-                    ? 'bg-light-error dark:bg-error'
-                    : enabled
-                      ? 'bg-light-secondary dark:bg-secondary'
-                      : 'bg-light-outline dark:bg-outline'
-              }`}
-            />
-            <span className="font-mono font-semibold text-light-on-surface dark:text-on-surface">
-              {enabled ? status : 'Off'}
-            </span>
-            {enabled && queueCount > 0 && (
-              <span className="font-mono text-[11px] text-light-on-surface-muted dark:text-on-surface-muted">
-                ({queueCount} queued)
-              </span>
-            )}
-          </div>
-        </div>
-
-        {enabled && (
-          <label className="flex items-center gap-1.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
-            <span>Vol</span>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={muted ? 0 : volume}
-              onChange={(e) => {
-                const nextVol = Number(e.target.value);
-                setVolume(nextVol);
-                if (muted && nextVol > 0) {
-                  setMuted(false);
-                }
-              }}
-              aria-label="Voice commentary volume"
-              className="h-1.5 w-20 accent-light-primary dark:accent-primary"
-            />
-          </label>
-        )}
-      </div>
-
-      {errorMsg && (
-        <p
-          role="alert"
-          className="mt-2 rounded bg-light-error-container px-2.5 py-1.5 text-xs font-semibold text-light-on-error-container dark:bg-error-container dark:text-on-error-container"
+      {enabled ? (
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="h-4 w-4"
+          aria-hidden="true"
         >
-          {errorMsg}
-        </p>
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+        </svg>
+      ) : (
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="h-4 w-4"
+          aria-hidden="true"
+        >
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+          <line x1="23" y1="9" x2="17" y2="15" />
+          <line x1="17" y1="9" x2="23" y2="15" />
+        </svg>
       )}
-    </section>
+    </button>
   );
 }

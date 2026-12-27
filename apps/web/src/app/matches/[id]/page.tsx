@@ -132,6 +132,17 @@ function MatchCentreContent({ matchId }: { matchId: string }) {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         hasSequenceGap={hasSequenceGap}
+        rightSlot={
+          <VoiceCommentaryPlayer
+            matchId={match.id}
+            match={match}
+            latestBall={latestBall}
+            initialMaxSeq={
+              initialMaxSeqRef.current ?? (latestBall ? latestBall.seq : 0)
+            }
+            latestEvent={latestVoiceEvent}
+          />
+        }
       />
 
       <main className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
@@ -140,16 +151,6 @@ function MatchCentreContent({ matchId }: { matchId: string }) {
             Detected missed deliveries; syncing from server...
           </p>
         )}
-
-        <VoiceCommentaryPlayer
-          matchId={match.id}
-          match={match}
-          latestBall={latestBall}
-          initialMaxSeq={
-            initialMaxSeqRef.current ?? (latestBall ? latestBall.seq : 0)
-          }
-          latestEvent={latestVoiceEvent}
-        />
 
         {activeTab === 'overview' && (
           <div className="space-y-6">

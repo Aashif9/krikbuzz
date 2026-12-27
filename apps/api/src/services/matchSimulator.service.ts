@@ -150,6 +150,12 @@ export async function ensureDemoMatch(
       await resetDemoMatch();
       return;
     }
+    if (!existing.isSimulated) {
+      await prisma.match.update({
+        where: { id: DEMO_MATCH_ID },
+        data: { isSimulated: true },
+      });
+    }
     if (!existing.team1Id || !existing.team2Id) {
       await ensureDemoSquads(DEMO_MATCH_ID);
     }
@@ -453,6 +459,14 @@ export class MatchSimulator {
       targetMatch.status !== MatchStatus.LIVE ||
       !targetMatch.isSimulated
     ) {
+      logger.warn(
+        {
+          matchId: this.matchId,
+          status: targetMatch?.status ?? null,
+          isSimulated: targetMatch?.isSimulated ?? null,
+        },
+        'MatchSimulator skipped start because match is not LIVE/simulated',
+      );
       await this.lease.release();
       return false;
     }
