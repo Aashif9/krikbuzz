@@ -1,4 +1,5 @@
 import type { MatchDto } from '@krikbuzz/types';
+import { TeamFlag } from '@/components/TeamFlag';
 
 export type MatchTabId =
   | 'overview'
@@ -75,7 +76,6 @@ export function BroadcastScoreboard({
     innings1;
 
   const { battingTeam, bowlingTeam, battingLogoUrl } = resolveBattingSide(match);
-  const battingCode = getTeamCode(battingTeam);
 
   const runs = activeInnings?.runs ?? 0;
   const wickets = activeInnings?.wickets ?? 0;
@@ -96,17 +96,12 @@ export function BroadcastScoreboard({
       <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-5 pb-5">
           <div className="flex items-center gap-4">
-            {battingLogoUrl ? (
-              <img
-                src={battingLogoUrl}
-                alt={battingTeam}
-                className="w-12 h-12 rounded-lg bg-surface-elevated border border-outline object-cover shrink-0"
-              />
-            ) : (
-              <div className="w-12 h-12 rounded-lg bg-surface-elevated border border-outline flex items-center justify-center font-display font-bold text-title-md text-secondary shrink-0">
-                {battingCode}
-              </div>
-            )}
+            <TeamFlag
+              teamName={battingTeam}
+              logoUrl={battingLogoUrl}
+              className="w-14 h-10 rounded-lg border border-outline bg-surface-elevated"
+              fallbackClassName="bg-surface-elevated text-secondary font-display font-bold text-title-md"
+            />
             <div>
               <div className="flex items-center gap-2.5">
                 <h1 className="font-display font-bold text-headline-sm text-on-surface">

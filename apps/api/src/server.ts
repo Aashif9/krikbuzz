@@ -32,6 +32,7 @@ const simulator = new MatchSimulator({
   redisUrl: env.redisUrl,
   commentaryService,
   autoResetDemoOnComplete: true,
+  retryOnLockMs: 5000,
 });
 const simulators = new Map<string, MatchSimulator>([
   [simulator.getMatchId(), simulator],
@@ -65,9 +66,16 @@ const wsHub = new MatchWebSocketHub(server, publisher, {
 server.listen(env.port, () => {
   logger.info({ port: env.port }, 'Krikbuzz Live API listening');
   outboxWorker.start();
-  void simulator.start().catch((error) => {
-    logger.error({ err: error }, 'Failed to start demo match simulator');
-  });
+  const startDemoSimulator = (): void => {
+    void simulator.start().catch((error) => {
+      logger.error({ err: error }, 'Failed to start demo match simulator; retrying in 5s');
+      if (!shuttingDown) {
+        const retryTimer = setTimeout(startDemoSimulator, 5000);
+        retryTimer.unref();
+      }
+    });
+  };
+  startDemoSimulator();
 });
 
 let shuttingDown = false;

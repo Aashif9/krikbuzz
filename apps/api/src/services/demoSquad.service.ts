@@ -46,15 +46,21 @@ async function upsertTeamWithPlayers(
   country: string,
   specs: readonly SeedPlayerSpec[],
 ): Promise<{ teamId: string; playerIds: string[] }> {
+  const defaultLogoUrl = `/api/flags/${encodeURIComponent(country.toLowerCase())}/image`;
   const existingTeam = await prisma.team.findFirst({
     where: { OR: [{ name }, { shortName }] },
   });
 
-  const team =
-    existingTeam ??
-    (await prisma.team.create({
-      data: { name, shortName, country },
-    }));
+  const team = existingTeam
+    ? existingTeam.logoUrl
+      ? existingTeam
+      : await prisma.team.update({
+          where: { id: existingTeam.id },
+          data: { logoUrl: defaultLogoUrl },
+        })
+    : await prisma.team.create({
+        data: { name, shortName, country, logoUrl: defaultLogoUrl },
+      });
 
   const existingPlayers = await prisma.player.findMany({
     where: { teamId: team.id },

@@ -14,6 +14,7 @@ import type {
   WsMatchStateEvent,
 } from '@krikbuzz/types';
 import { StitchIcon } from '@/components/StitchIcon';
+import { TeamFlag } from '@/components/TeamFlag';
 import { useAuth } from '@/hooks/useAuth';
 import { useMatchWebSocket } from '@/hooks/useMatchWebSocket';
 import {
@@ -392,9 +393,12 @@ export default function HomePage() {
                     <div className="min-w-0 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-light-secondary-container font-display text-xs font-bold text-light-on-secondary-container">
-                            {t1Code[0] ?? 'T'}
-                          </span>
+                          <TeamFlag
+                            teamName={match.team1}
+                            logoUrl={match.team1LogoUrl}
+                            className="h-5 w-7 rounded border border-light-outline"
+                            fallbackClassName="bg-light-secondary-container text-light-on-secondary-container font-display text-[10px] font-bold"
+                          />
                           <span className="truncate font-display text-sm font-bold text-light-on-surface">
                             {match.team1}
                           </span>
@@ -411,9 +415,12 @@ export default function HomePage() {
 
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
-                          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-light-surface-elevated font-display text-xs font-bold text-light-on-surface-muted">
-                            {t2Code[0] ?? 'T'}
-                          </span>
+                          <TeamFlag
+                            teamName={match.team2}
+                            logoUrl={match.team2LogoUrl}
+                            className="h-5 w-7 rounded border border-light-outline"
+                            fallbackClassName="bg-light-surface-elevated text-light-on-surface-muted font-display text-[10px] font-bold"
+                          />
                           <span className="truncate font-display text-sm font-semibold text-light-on-surface-muted">
                             {match.team2}
                           </span>
@@ -531,8 +538,19 @@ export default function HomePage() {
                         key={inn.id}
                         className="grid grid-cols-[1fr_auto_auto] items-center gap-3 text-xs"
                       >
-                        <span className="truncate font-semibold text-light-on-surface">
-                          {teamName} (Inns {inn.inningsNumber})
+                        <span className="flex items-center gap-2 truncate font-semibold text-light-on-surface">
+                          <TeamFlag
+                            teamName={teamName}
+                            logoUrl={
+                              inn.inningsNumber === 1
+                                ? featuredMatch.team1LogoUrl
+                                : featuredMatch.team2LogoUrl
+                            }
+                            className="h-4 w-5 rounded-sm border border-light-outline"
+                          />
+                          <span className="truncate">
+                            {teamName} (Inns {inn.inningsNumber})
+                          </span>
                         </span>
                         <span className="min-w-16 text-right font-mono font-bold text-light-on-surface tabular-nums">
                           {inn.runs}/{inn.wickets} ({inn.overs})

@@ -236,14 +236,6 @@ export function PredictionsPanel({
                 ? 'Over Predictions Closed'
                 : `Predict Over ${nextOpenOver} Runs`}
             </h2>
-            <p className="mt-0.5 text-xs text-light-on-surface-muted">
-              Exact bucket: 10 pts • Adjacent bucket: 3 pts • Locks when Over {nextOpenOver} starts
-            </p>
-            {!isWindowClosed && currentOverStarted && currentOver < nextOpenOver && (
-              <p className="mt-1 font-mono text-[11px] font-semibold text-light-warning">
-                Over {currentOver} is LOCKED (in progress) • {ballsLeftInCurrentOver} legal ball{ballsLeftInCurrentOver === 1 ? '' : 's'} left before Over {nextOpenOver} locks
-              </p>
-            )}
           </div>
           {!isWindowClosed && (
             <StatusBadge status={existingPrediction ? existingPrediction.status : 'OPEN'} />
@@ -278,10 +270,6 @@ export function PredictionsPanel({
               {existingPrediction.over}:{' '}
               <span className="font-mono">{existingPrediction.bucket}</span>
             </p>
-            <p className="mt-1 text-xs opacity-90">
-              Predictions cannot be edited after submission. Points are awarded
-              automatically when Over {existingPrediction.over} completes.
-            </p>
           </div>
         ) : isWindowClosed ? (
           <div className="rounded border border-light-outline bg-light-surface p-4 text-xs text-light-on-surface-muted dark:border-outline dark:bg-surface dark:text-on-surface-muted">
@@ -311,7 +299,6 @@ export function PredictionsPanel({
                     } disabled:cursor-not-allowed disabled:opacity-50`}
                   >
                     <p className="font-mono text-base font-bold">{bucket.label}</p>
-                    <p className="mt-0.5 text-xs opacity-80">{bucket.hint}</p>
                   </button>
                 );
               })}

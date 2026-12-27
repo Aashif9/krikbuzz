@@ -362,6 +362,7 @@ export interface MatchSimulatorOptions {
   redisUrl?: string;
   commentaryService?: CommentaryService;
   autoResetDemoOnComplete?: boolean;
+  retryOnLockMs?: number;
 }
 
 export class MatchSimulator {
@@ -373,8 +374,10 @@ export class MatchSimulator {
   private readonly lease: SimulatorLease;
   private readonly commentaryService?: CommentaryService;
   private readonly autoResetDemoOnComplete: boolean;
+  private readonly retryOnLockMs?: number;
 
   private timer: NodeJS.Timeout | null = null;
+  private standbyTimer: NodeJS.Timeout | null = null;
   private inFlightTick: Promise<RecordedDeliveryResult | null> | null = null;
   private running = false;
 
@@ -386,6 +389,7 @@ export class MatchSimulator {
     this.publisher = options.publisher;
     this.commentaryService = options.commentaryService;
     this.autoResetDemoOnComplete = options.autoResetDemoOnComplete ?? false;
+    this.retryOnLockMs = options.retryOnLockMs;
     this.lease = options.redisUrl
       ? new RedisSimulatorLease(this.matchId, options.redisUrl)
       : new PostgresAdvisoryLockLease(this.matchId);
@@ -404,6 +408,11 @@ export class MatchSimulator {
   }
 
   async start(): Promise<boolean> {
+    if (this.standbyTimer) {
+      clearTimeout(this.standbyTimer);
+      this.standbyTimer = null;
+    }
+
     if (this.running) {
       return true;
     }
@@ -413,6 +422,18 @@ export class MatchSimulator {
       console.log(
         `MatchSimulator: another instance holds the lock for match "${this.matchId}".`,
       );
+      if (this.retryOnLockMs && this.retryOnLockMs > 0) {
+        this.standbyTimer = setTimeout(() => {
+          this.standbyTimer = null;
+          void this.start().catch((error) => {
+            logger.error(
+              { err: error, matchId: this.matchId },
+              'MatchSimulator standby retry failed',
+            );
+          });
+        }, this.retryOnLockMs);
+        this.standbyTimer.unref();
+      }
       return false;
     }
 
@@ -487,6 +508,10 @@ export class MatchSimulator {
 
   async stop(): Promise<void> {
     this.running = false;
+    if (this.standbyTimer) {
+      clearTimeout(this.standbyTimer);
+      this.standbyTimer = null;
+    }
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
