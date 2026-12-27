@@ -70,7 +70,12 @@ export function getProviderCatalog(): AiProviderCatalogEntry[] {
     {
       id: 'GEMINI',
       name: 'Google Gemini',
-      configured: Boolean(env.geminiApiKey),
+      configured: Boolean(
+        env.geminiApiKey ||
+          env.geminiCommentaryApiKey ||
+          env.geminiChatModerationApiKey ||
+          env.geminiAskMatchApiKey,
+      ),
       models: uniqueModels([
         env.geminiModel,
         env.geminiCommentaryModel,

@@ -1,5 +1,6 @@
 import type { AiProviderId } from '@krikbuzz/types';
 import { AppError } from '../utils/errors';
+import { logger } from '../utils/logger';
 import {
   sharedAiControlService,
   type AiControlService,
@@ -87,8 +88,13 @@ export async function moderateChatMessage(
 
     let decision: unknown;
     try {
-      decision = JSON.parse(rawText);
+      const cleaned = rawText
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      decision = JSON.parse(cleaned);
     } catch {
+      logger.warn({ rawText }, 'Chat moderation returned non-JSON output');
       throw new AppError(503, 'Chat moderation service is temporarily unavailable');
     }
 
@@ -97,6 +103,7 @@ export async function moderateChatMessage(
       decision === null ||
       typeof (decision as ModerationDecision).allowed !== 'boolean'
     ) {
+      logger.warn({ decision }, 'Chat moderation returned invalid decision shape');
       throw new AppError(503, 'Chat moderation service is temporarily unavailable');
     }
 
@@ -105,6 +112,7 @@ export async function moderateChatMessage(
     if (error instanceof AppError && error.statusCode === 422) {
       throw error;
     }
+    logger.warn({ err: error }, 'Chat moderation failed');
     throw new AppError(503, 'Chat moderation service is temporarily unavailable');
   }
 }
