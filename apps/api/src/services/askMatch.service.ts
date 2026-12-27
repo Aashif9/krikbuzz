@@ -248,10 +248,14 @@ export async function buildMatchFacts(matchId: string): Promise<MatchFacts> {
 function buildAskMatchPrompt(facts: MatchFacts, question: string): string {
   return [
     'You are a knowledgeable cricket analyst for Krikbuzz Live.',
-    'Decide whether the Question is asking about THIS SPECIFIC LIVE MATCH or about GENERAL / OUTSIDE-MATCH CRICKET INFORMATION:',
-    '1. THIS SPECIFIC MATCH (this match score, wickets, overs, run rate, target, balls left, who is top scorer in this match, recent balls in this match, or unrecorded facts about this match like pitch report/weather): answer concisely using ONLY the verified JSON Facts below. Never invent match numbers or match events. If a requested fact about this match is null or missing from Facts, set "answerable" to false.',
-    '2. GENERAL OR OUTSIDE-MATCH CRICKET (cricket rules, formats, terminology, player career records or stats in ODI/Test/T20I, cricket history, ICC tournaments, or teams outside this match): answer accurately and concisely using your cricket knowledge with "answerable": true, without inventing any facts about this live match.',
-    'Respond with JSON only: {"answerable": boolean, "answer": string}.',
+    'Classify the Question into one of two categories and answer accordingly:',
+    'Category A — THIS SPECIFIC LIVE MATCH (asking about the current match score, wickets, overs, run rate, target, balls left, top scorer in this match, recent deliveries in this match, or unrecorded facts about this specific match such as pitch report, weather, or crowd):',
+    '  - Answer concisely using ONLY the verified JSON Facts below. Never invent match numbers or match events.',
+    '  - If that specific match fact is null or missing from Facts, set "answerable": false.',
+    'Category B — GENERAL OR OUTSIDE-MATCH CRICKET (asking about cricket rules, formats, terminology, ODI/Test/T20I career records, highest individual/career scores in ODI/Test/T20I, player career stats, ICC tournaments, or cricket history):',
+    '  - ALWAYS answer accurately and concisely using your cricket knowledge with "answerable": true. Do NOT refuse Category B questions just because they are outside this match.',
+    '  - If a Category B question is slightly broad (e.g. "highest scorer in ODI"), briefly cover both the highest individual score and most career runs.',
+    'Respond with raw JSON only (no markdown fences): {"answerable": boolean, "answer": string}.',
     `Facts: ${JSON.stringify(facts)}`,
     `Question: ${JSON.stringify(question)}`,
   ].join('\n');
@@ -292,7 +296,11 @@ export async function askMatchQuestion(
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(raw);
+      const cleaned = raw
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      parsed = JSON.parse(cleaned);
     } catch {
       throw new AppError(503, 'Match Q&A service returned an invalid response');
     }

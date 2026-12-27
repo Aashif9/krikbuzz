@@ -2,6 +2,7 @@
 
 import { motion, useReducedMotion } from 'framer-motion';
 import type { BallCommentaryDto, BallDto } from '@krikbuzz/types';
+import { selectCurrentMatchCycleBalls } from '@/lib/matchCycle';
 
 interface BallFeedProps {
   balls: BallDto[];
@@ -101,10 +102,11 @@ export function BallFeed({
   title = 'Live Ball-by-Ball',
 }: BallFeedProps) {
   const prefersReducedMotion = useReducedMotion();
-  const ordered = [...balls].sort((a, b) => b.seq - a.seq);
+  const currentCycleBalls = selectCurrentMatchCycleBalls(balls);
+  const ordered = [...currentCycleBalls].sort((a, b) => b.seq - a.seq);
 
   const overTotals = new Map<string, number>();
-  for (const ball of balls) {
+  for (const ball of currentCycleBalls) {
     const key = `${ball.innings}-${ball.over}`;
     overTotals.set(key, (overTotals.get(key) ?? 0) + ball.runs + ball.extras);
   }

@@ -7,6 +7,7 @@ import type {
   MatchScorecardResponse,
   ScorecardInningsDto,
 } from '@krikbuzz/types';
+import { selectCurrentMatchCycleBalls } from '@/lib/matchCycle';
 
 interface ScorecardPanelProps {
   match: MatchDto;
@@ -93,10 +94,19 @@ export function ScorecardPanel({
     );
   }
 
-  const overRows = summarizeOvers(balls, activeScorecard.inningsNumber);
-  const inningsBalls = balls.filter(
-    (b) => b.innings === activeScorecard.inningsNumber,
-  );
+  const currentCycleBalls = selectCurrentMatchCycleBalls(balls);
+  const inningsHasStarted =
+    activeScorecard.legalBalls > 0 ||
+    activeScorecard.runs > 0 ||
+    activeScorecard.wickets > 0;
+  const overRows = inningsHasStarted
+    ? summarizeOvers(currentCycleBalls, activeScorecard.inningsNumber)
+    : [];
+  const inningsBalls = inningsHasStarted
+    ? currentCycleBalls.filter(
+        (b) => b.innings === activeScorecard.inningsNumber,
+      )
+    : [];
   let sixesCount = 0;
   let foursCount = 0;
   let runningCount = 0;

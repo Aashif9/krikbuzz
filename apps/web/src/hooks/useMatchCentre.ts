@@ -103,9 +103,25 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    let hasCachedMatch = false;
+    try {
+      const cachedRaw = window.sessionStorage.getItem(`krikbuzz_match_${matchId}`);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as MatchDto;
+        if (cached && cached.id === matchId) {
+          setMatch(cached);
+          setLoading(false);
+          hasCachedMatch = true;
+        }
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+    if (!hasCachedMatch) {
+      setLoading(true);
+      setMatch(null);
+    }
     setError(null);
-    setMatch(null);
     setBalls([]);
     setCommentariesBySeq({});
     setLatestVoiceEvent(null);
@@ -169,6 +185,14 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
             : 0;
 
         setMatch(matchRes.match);
+        try {
+          window.sessionStorage.setItem(
+            `krikbuzz_match_${matchId}`,
+            JSON.stringify(matchRes.match),
+          );
+        } catch {
+          // Ignore storage errors.
+        }
         setBalls(ballsRes.balls);
         setInitialSeq(maxSeq);
         setLoading(false);
