@@ -14,19 +14,6 @@ interface QaHistoryEntry {
   askedAt: string;
 }
 
-const SUGGESTED_QUESTIONS = [
-  'Who is the top scorer?',
-  'What is the current score?',
-  'Who is batting right now?',
-  'How many runs are needed to win?',
-  'What is the current run rate?',
-  'Who took the most wickets?',
-  'How many runs were scored in the last over?',
-  'What is the required run rate?',
-  'How many wickets are remaining?',
-  'What happened in the previous over?',
-];
-
 export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState<string | null>(null);
@@ -91,29 +78,12 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
             Ask the Match
           </h2>
           <p className="mt-0.5 text-xs text-light-on-surface-muted">
-            Answers are grounded strictly in verified match data; unsupported questions are declined
+            Ask about this match or cricket rules — match answers use verified match data
           </p>
         </div>
         <span className="rounded-full border border-light-secondary/30 bg-light-secondary-container px-2.5 py-0.5 text-[11px] font-semibold text-light-on-secondary-container">
           Verified Match Data
         </span>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        {SUGGESTED_QUESTIONS.map((sample) => (
-          <button
-            key={sample}
-            type="button"
-            disabled={loading}
-            onClick={() => {
-              setQuestion(sample);
-              void submitQuestion(sample);
-            }}
-            className="rounded-full border border-light-outline bg-light-surface px-3 py-1.5 text-xs font-medium text-light-on-surface transition hover:border-light-primary disabled:opacity-50 dark:border-outline dark:bg-surface dark:text-on-surface dark:hover:border-primary"
-          >
-            {sample}
-          </button>
-        ))}
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-1.5">
@@ -136,11 +106,11 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
             disabled={loading || question.trim().length < 3}
             className="rounded bg-light-primary px-4 py-2.5 text-sm font-bold text-light-on-primary transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {loading ? 'Asking...' : 'Ask AI'}
+            {loading ? 'Asking...' : 'Ask'}
           </button>
         </div>
         <div className="flex items-center justify-between text-[11px] text-light-on-surface-muted">
-          <span>Only facts recorded in this match are used.</span>
+          <span>Match statistics use only recorded match facts.</span>
           <span className="font-mono">{question.length}/300</span>
         </div>
       </form>
@@ -158,7 +128,7 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
             {answer.toLowerCase().includes('not available') ||
             answer.toLowerCase().includes('cannot answer')
               ? 'Data Unavailable'
-              : 'Krikbuzz AI • Grounded Answer'}
+              : 'Match Assistant'}
           </p>
           <p className="mt-1.5 text-sm leading-relaxed text-light-on-surface">
             {answer}

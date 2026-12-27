@@ -601,7 +601,7 @@ export default function HomePage() {
           <div className="divide-y divide-light-outline rounded-md border border-light-outline bg-light-surface-card shadow-sm">
             {commentaries.length === 0 ? (
               <p className="p-4 text-xs text-light-on-surface-muted">
-                Ball-by-ball AI commentary will appear here as deliveries are bowled.
+                Ball-by-ball commentary will appear here as deliveries are bowled.
               </p>
             ) : (
               commentaries.map((item) => (
@@ -616,7 +616,7 @@ export default function HomePage() {
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="font-semibold text-light-primary">
-                      {item.source === 'GEMINI' ? 'AI Commentary' : 'Match Feed'}
+                      Commentary
                     </span>
                     <span className="font-mono text-light-on-surface-muted">
                       Seq #{item.seq}

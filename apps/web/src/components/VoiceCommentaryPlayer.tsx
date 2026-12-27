@@ -445,7 +445,7 @@ export function VoiceCommentaryPlayer({
             >
               {currentSourceKind === 'PRERECORDED'
                 ? 'Live Voice'
-                : 'AI Generated Audio'}
+                : 'Voice Commentary'}
             </span>
           )}
         </div>

@@ -119,17 +119,23 @@ export async function submitPrediction(
         throw new AppError(409, 'Prediction window is locked because the over has already started');
       }
 
-      // Also check if any delivery (including wides/no-balls) has already been bowled in this 1-based over.
-      const ballsInTargetOver = await tx.ball.count({
-        where: {
-          matchId,
-          innings: input.innings,
-          over: input.over,
-        },
-      });
+      // Also check if any delivery (including wides/no-balls) has already been bowled in this 1-based over of the current cycle.
+      if (legalBalls > 0 || (targetInnings?.runs ?? 0) > 0) {
+        const latestBall = await tx.ball.findFirst({
+          where: {
+            matchId,
+            innings: input.innings,
+          },
+          orderBy: { seq: 'desc' },
+          select: { over: true },
+        });
 
-      if (ballsInTargetOver > 0) {
-        throw new AppError(409, 'Prediction window is locked because the over has already started');
+        if (latestBall && latestBall.over >= input.over) {
+          throw new AppError(
+            409,
+            'Prediction window is locked because the over has already started',
+          );
+        }
       }
     }
 
@@ -164,10 +170,21 @@ export async function scorePredictionsForOver(
 ): Promise<number> {
   const db = txClient ?? prisma;
 
-  const balls = await db.ball.findMany({
-    where: { matchId, innings, over },
-    select: { runs: true, extras: true },
+  const allInningsBalls = await db.ball.findMany({
+    where: { matchId, innings },
+    orderBy: { seq: 'asc' },
+    select: { seq: true, over: true, runs: true, extras: true },
   });
+
+  let cycleStartIdx = 0;
+  for (let i = 1; i < allInningsBalls.length; i += 1) {
+    if (allInningsBalls[i]!.over < allInningsBalls[i - 1]!.over) {
+      cycleStartIdx = i;
+    }
+  }
+  const balls = allInningsBalls
+    .slice(cycleStartIdx)
+    .filter((b) => b.over === over);
 
   if (balls.length === 0) {
     return 0;

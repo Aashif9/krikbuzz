@@ -25,24 +25,66 @@ const BUCKETS: Array<{ value: PredictionBucket; label: string; hint: string }> =
   { value: '11+', label: '11+ runs', hint: 'Big over' },
 ];
 
+function selectCurrentCycleInningsBalls(
+  balls: BallDto[],
+  inningsNumber: number,
+  legalBallsInInnings: number,
+  runsInInnings: number,
+): BallDto[] {
+  const raw = balls.filter((b) => b.innings === inningsNumber);
+  if (raw.length === 0) {
+    return [];
+  }
+  if (legalBallsInInnings === 0 && runsInInnings === 0) {
+    const hasCompletedLegalBall = raw.some(
+      (b) => b.extraType !== 'WIDE' && b.extraType !== 'NO_BALL',
+    );
+    if (hasCompletedLegalBall) {
+      return [];
+    }
+  }
+  const ordered = [...raw].sort((a, b) => a.seq - b.seq);
+  let cycleStartIdx = 0;
+  for (let i = 1; i < ordered.length; i += 1) {
+    if (ordered[i]!.over < ordered[i - 1]!.over) {
+      cycleStartIdx = i;
+    }
+  }
+  return ordered.slice(cycleStartIdx);
+}
+
 function computeNextOpenOver(
   match: MatchDto,
   balls: BallDto[],
-): number {
+): { nextOpenOver: number; currentOver: number; currentOverStarted: boolean } {
   const activeInnings =
     match.innings.find((inn) => inn.inningsNumber === match.currentInnings) ??
     match.innings[0];
   const legalBalls = activeInnings?.legalBalls ?? 0;
+  const runs = activeInnings?.runs ?? 0;
+  const cycleBalls = selectCurrentCycleInningsBalls(
+    balls,
+    match.currentInnings,
+    legalBalls,
+    runs,
+  );
 
   if (legalBalls % 6 === 0) {
     const candidateOver = Math.floor(legalBalls / 6) + 1;
-    const candidateStarted = balls.some(
-      (b) => b.innings === match.currentInnings && b.over === candidateOver,
-    );
-    return candidateStarted ? candidateOver + 1 : candidateOver;
+    const candidateStarted = cycleBalls.some((b) => b.over === candidateOver);
+    return {
+      nextOpenOver: candidateStarted ? candidateOver + 1 : candidateOver,
+      currentOver: candidateOver,
+      currentOverStarted: candidateStarted,
+    };
   }
 
-  return Math.floor(legalBalls / 6) + 2;
+  const currentOver = Math.floor(legalBalls / 6) + 1;
+  return {
+    nextOpenOver: currentOver + 1,
+    currentOver,
+    currentOverStarted: true,
+  };
 }
 
 function StatusBadge({ status }: { status: PredictionStatus }) {
@@ -112,10 +154,14 @@ export function PredictionsPanel({
     match.innings.find((inn) => inn.inningsNumber === match.currentInnings) ??
     match.innings[0];
 
-  const nextOpenOver = useMemo(
+  const { nextOpenOver, currentOver, currentOverStarted } = useMemo(
     () => computeNextOpenOver(match, balls),
     [match, balls],
   );
+  const legalBalls = activeInnings?.legalBalls ?? 0;
+  const ballsLeftInCurrentOver = currentOverStarted
+    ? 6 - (legalBalls % 6 || (legalBalls > 0 && currentOver * 6 === legalBalls ? 6 : 0))
+    : 0;
 
   const predictionsByKey = useMemo(() => {
     const map = new Map<string, PredictionWithStatusDto>();
@@ -159,6 +205,9 @@ export function PredictionsPanel({
         `Submitted "${res.prediction.bucket}" for Innings ${res.prediction.innings}, Over ${res.prediction.over}.`,
       );
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        void loadPredictions();
+      }
       setErrorMsg(
         err instanceof ApiError ? err.message : 'Failed to submit prediction.',
       );
@@ -171,25 +220,30 @@ export function PredictionsPanel({
     <div className="space-y-5">
       <section
         aria-label="Over predictions"
-        className="space-y-5 rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm dark:border-outline dark:bg-surface-card sm:p-6"
+        className="space-y-5 rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm sm:p-6"
       >
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-light-outline pb-4 dark:border-outline">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-light-outline pb-4">
           <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-light-primary dark:text-primary">
+            <span className="text-xs font-bold uppercase tracking-wider text-light-primary">
               {isWindowClosed
                 ? 'LOCKED • Window Closed'
                 : existingPrediction
                   ? `SUBMITTED • Innings ${match.currentInnings}, Over ${nextOpenOver}`
                   : `OPEN • Innings ${match.currentInnings}, Over ${nextOpenOver}`}
             </span>
-            <h2 className="mt-1 font-display text-lg font-bold text-light-on-surface dark:text-on-surface">
+            <h2 className="mt-1 font-display text-lg font-bold text-light-on-surface">
               {isWindowClosed
                 ? 'Over Predictions Closed'
                 : `Predict Over ${nextOpenOver} Runs`}
             </h2>
-            <p className="mt-0.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
-              Exact bucket: 10 pts • Adjacent bucket: 3 pts • Locks on first delivery
+            <p className="mt-0.5 text-xs text-light-on-surface-muted">
+              Exact bucket: 10 pts • Adjacent bucket: 3 pts • Locks when Over {nextOpenOver} starts
             </p>
+            {!isWindowClosed && currentOverStarted && currentOver < nextOpenOver && (
+              <p className="mt-1 font-mono text-[11px] font-semibold text-light-warning">
+                Over {currentOver} is LOCKED (in progress) • {ballsLeftInCurrentOver} legal ball{ballsLeftInCurrentOver === 1 ? '' : 's'} left before Over {nextOpenOver} locks
+              </p>
+            )}
           </div>
           {!isWindowClosed && (
             <StatusBadge status={existingPrediction ? existingPrediction.status : 'OPEN'} />

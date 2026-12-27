@@ -201,12 +201,12 @@ function MatchCentreContent({ matchId }: { matchId: string }) {
                 <div className="rounded-md border border-light-outline border-l-4 border-l-light-secondary bg-light-surface-card p-4 shadow-sm">
                   <div className="mb-1.5 flex items-center gap-1.5 text-label-md text-light-secondary">
                     <StitchIcon name="auto_awesome" className="h-4 w-4" />
-                    <span>AI Match Commentary</span>
+                    <span>Match Commentary</span>
                   </div>
                   <p className="text-body-sm leading-relaxed text-light-on-surface">
                     {latestCommentary
                       ? latestCommentary.text
-                      : 'Live AI commentary for the latest delivery will appear here.'}
+                      : 'Live commentary for the latest delivery will appear here.'}
                   </p>
                 </div>
 
@@ -271,7 +271,7 @@ function MatchCentreContent({ matchId }: { matchId: string }) {
             balls={balls}
             commentariesBySeq={commentariesBySeq}
             animateAfterSeq={animateAfterSeq}
-            title="Ball-by-Ball & AI Commentary"
+            title="Ball-by-Ball Commentary"
           />
         )}
 

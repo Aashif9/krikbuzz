@@ -194,7 +194,7 @@ export function BallFeed({
                     {commentary && (
                       <div className="mt-1.5 rounded border-l-2 border-light-secondary bg-light-secondary-container/20 px-2.5 py-1.5">
                         <span className="mr-1.5 text-[10px] font-bold uppercase tracking-wider text-light-secondary">
-                          AI Commentary ({commentary.source}):
+                          Commentary:
                         </span>
                         <span className="text-body-sm text-light-on-surface-muted leading-relaxed">
                           {commentary.text}

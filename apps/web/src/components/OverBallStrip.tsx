@@ -54,12 +54,46 @@ function sumBallRuns(overBalls: BallDto[]): number {
   return overBalls.reduce((sum, item) => sum + item.runs + item.extras, 0);
 }
 
+function selectCurrentCycleBalls(
+  rawInningsBalls: BallDto[],
+  legalBallsInInnings: number,
+  runsInInnings: number,
+): BallDto[] {
+  if (rawInningsBalls.length === 0) {
+    return [];
+  }
+
+  // If the innings was reset to 0/0 (0.0) and existing balls already progressed further, hide previous cycle balls.
+  if (legalBallsInInnings === 0 && runsInInnings === 0) {
+    const hasCompletedLegalBall = rawInningsBalls.some(
+      (b) => b.extraType !== 'WIDE' && b.extraType !== 'NO_BALL',
+    );
+    if (hasCompletedLegalBall) {
+      return [];
+    }
+  }
+
+  const ordered = [...rawInningsBalls].sort((a, b) => a.seq - b.seq);
+  let cycleStartIdx = 0;
+  for (let i = 1; i < ordered.length; i += 1) {
+    if (ordered[i]!.over < ordered[i - 1]!.over) {
+      cycleStartIdx = i;
+    }
+  }
+
+  return ordered.slice(cycleStartIdx);
+}
+
 export function OverBallStrip({ match, balls }: OverBallStripProps) {
-  const inningsBalls = balls.filter((b) => b.innings === match.currentInnings);
   const activeInnings = match.innings.find(
     (inn) => inn.inningsNumber === match.currentInnings,
   );
   const legalBalls = activeInnings?.legalBalls ?? 0;
+  const inningsBalls = selectCurrentCycleBalls(
+    balls.filter((b) => b.innings === match.currentInnings),
+    legalBalls,
+    activeInnings?.runs ?? 0,
+  );
 
   // 1-based over number currently in progress (capped at 20).
   const currentOverNumber = Math.min(20, Math.floor(legalBalls / 6) + 1);
@@ -73,7 +107,7 @@ export function OverBallStrip({ match, balls }: OverBallStripProps) {
     : [];
 
   const legalBallsInCurrentOver = currentOverBalls.filter(
-    (b) => b.extraType === null,
+    (b) => b.extraType !== 'WIDE' && b.extraType !== 'NO_BALL',
   ).length;
   const remainingSlots = Math.max(0, 6 - legalBallsInCurrentOver);
 
