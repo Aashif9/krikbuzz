@@ -143,6 +143,11 @@ function MatchCentreContent({ matchId }: { matchId: string }) {
 
         <VoiceCommentaryPlayer
           matchId={match.id}
+          match={match}
+          latestBall={latestBall}
+          initialMaxSeq={
+            initialMaxSeqRef.current ?? (latestBall ? latestBall.seq : 0)
+          }
           latestEvent={latestVoiceEvent}
         />
 

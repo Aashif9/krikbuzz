@@ -1,11 +1,23 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { WsVoiceCommentaryEvent } from '@krikbuzz/types';
+import type {
+  BallDto,
+  MatchDto,
+  WsVoiceCommentaryEvent,
+} from '@krikbuzz/types';
+import {
+  CommentaryAudioSelector,
+  DeliveryAudioArbitrator,
+  resolveCommentaryClipUrl,
+} from '@/lib/commentaryAudioRotation';
 import { publicEnv } from '@/lib/env';
 
 interface VoiceCommentaryPlayerProps {
   matchId: string;
+  match?: MatchDto | null;
+  latestBall?: BallDto | null;
+  initialMaxSeq?: number;
   latestEvent: WsVoiceCommentaryEvent | null;
 }
 
@@ -22,7 +34,11 @@ const STORAGE_MUTED_KEY = 'krikbuzz_voice_muted';
 const STORAGE_VOLUME_KEY = 'krikbuzz_voice_volume';
 
 function resolveAudioSrc(audioUrl: string): string {
-  if (audioUrl.startsWith('http://') || audioUrl.startsWith('https://')) {
+  if (
+    audioUrl.startsWith('http://') ||
+    audioUrl.startsWith('https://') ||
+    audioUrl.startsWith('/audio/')
+  ) {
     return audioUrl;
   }
   const base = publicEnv.apiUrl.replace(/\/+$/, '');
@@ -31,6 +47,9 @@ function resolveAudioSrc(audioUrl: string): string {
 
 export function VoiceCommentaryPlayer({
   matchId,
+  match = null,
+  latestBall = null,
+  initialMaxSeq = 0,
   latestEvent,
 }: VoiceCommentaryPlayerProps) {
   const [enabled, setEnabled] = useState(false);
@@ -39,16 +58,26 @@ export function VoiceCommentaryPlayer({
   const [volume, setVolume] = useState(0.85);
   const [status, setStatus] = useState<PlaybackStatus>('Off');
   const [currentText, setCurrentText] = useState<string | null>(null);
-  const [currentIsFallback, setCurrentIsFallback] = useState(false);
+  const [currentSourceKind, setCurrentSourceKind] = useState<
+    'AI' | 'PRERECORDED' | null
+  >(null);
   const [ttsUnavailable, setTtsUnavailable] = useState(false);
   const [queueCount, setQueueCount] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const queueRef = useRef<WsVoiceCommentaryEvent[]>([]);
-  const seenKeysRef = useRef<Set<string>>(new Set());
+  const selectorRef = useRef<CommentaryAudioSelector | null>(null);
+  const arbitratorRef = useRef<DeliveryAudioArbitrator | null>(null);
   const isPlayingRef = useRef(false);
   const enabledAtMsRef = useRef<number>(0);
+  const baselineSeqRef = useRef<number>(initialMaxSeq);
+
+  if (!selectorRef.current) {
+    selectorRef.current = new CommentaryAudioSelector();
+  }
+  if (!arbitratorRef.current) {
+    arbitratorRef.current = new DeliveryAudioArbitrator(MAX_QUEUE_SIZE);
+  }
 
   // Restore persisted user mute/volume preferences safely on client mount.
   useEffect(() => {
@@ -85,6 +114,12 @@ export function VoiceCommentaryPlayer({
     }
   }, [volume]);
 
+  useEffect(() => {
+    if (initialMaxSeq > baselineSeqRef.current) {
+      baselineSeqRef.current = initialMaxSeq;
+    }
+  }, [initialMaxSeq]);
+
   const stopAndClear = useCallback((nextStatus: PlaybackStatus) => {
     const audio = audioRef.current;
     if (audio) {
@@ -92,36 +127,40 @@ export function VoiceCommentaryPlayer({
       audio.removeAttribute('src');
       audio.load();
     }
-    queueRef.current = [];
+    arbitratorRef.current?.clearQueue();
     isPlayingRef.current = false;
     setQueueCount(0);
     setCurrentText(null);
-    setCurrentIsFallback(false);
+    setCurrentSourceKind(null);
     setStatus(nextStatus);
   }, []);
 
-  // Clear queue and stop audio when switching matches.
+  // Clear queue, delivery tracking, and stop audio when switching matches.
   useEffect(() => {
-    seenKeysRef.current.clear();
+    arbitratorRef.current?.reset();
+    baselineSeqRef.current = initialMaxSeq;
     setErrorMsg(null);
     setPaused(false);
     setEnabled(false);
     setTtsUnavailable(false);
     stopAndClear('Off');
-  }, [matchId, stopAndClear]);
+  }, [matchId, initialMaxSeq, stopAndClear]);
 
   // Avoid replaying queued stale clips accumulated while the tab was hidden.
   useEffect(() => {
     function handleVisibilityChange() {
       if (!document.hidden && enabled) {
         enabledAtMsRef.current = Date.now();
+        if (latestBall && latestBall.seq > baselineSeqRef.current) {
+          baselineSeqRef.current = latestBall.seq;
+        }
       }
     }
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [enabled]);
+  }, [enabled, latestBall]);
 
   // Cleanup audio element on unmount.
   useEffect(() => {
@@ -135,12 +174,13 @@ export function VoiceCommentaryPlayer({
   }, []);
 
   const playNext = useCallback(() => {
-    if (!enabled || paused || isPlayingRef.current) {
+    const arbitrator = arbitratorRef.current;
+    if (!enabled || paused || isPlayingRef.current || !arbitrator) {
       return;
     }
 
-    const next = queueRef.current.shift();
-    setQueueCount(queueRef.current.length);
+    const next = arbitrator.shiftNext(true);
+    setQueueCount(arbitrator.getQueueLength());
 
     if (!next) {
       setStatus('Listening');
@@ -157,10 +197,9 @@ export function VoiceCommentaryPlayer({
     audio.volume = volume;
     audio.src = resolveAudioSrc(next.audioUrl);
 
-    const isFallbackClip = Boolean(next.isFallback || next.voiceCommentary?.isFallback);
     isPlayingRef.current = true;
     setCurrentText(next.text);
-    setCurrentIsFallback(isFallbackClip);
+    setCurrentSourceKind(next.sourceKind);
     setStatus('Loading');
     setErrorMsg(null);
 
@@ -171,16 +210,43 @@ export function VoiceCommentaryPlayer({
     audio.onended = () => {
       isPlayingRef.current = false;
       setCurrentText(null);
-      setCurrentIsFallback(false);
+      setCurrentSourceKind(null);
       playNext();
     };
 
     audio.onerror = () => {
       isPlayingRef.current = false;
+
+      // Retry with another clip from the same category (or general) if a prerecorded asset fails.
+      if (
+        next.sourceKind === 'PRERECORDED' &&
+        next.clipId &&
+        next.category &&
+        (next.retryCount ?? 0) < 2 &&
+        selectorRef.current
+      ) {
+        selectorRef.current.markClipFailed(next.clipId);
+        const replacementClipId = selectorRef.current.selectNextClip(
+          next.category,
+          { allowGeneralFallback: true },
+        );
+        if (replacementClipId) {
+          arbitrator.unshiftRetry({
+            ...next,
+            clipId: replacementClipId,
+            audioUrl: resolveCommentaryClipUrl(replacementClipId),
+            retryCount: (next.retryCount ?? 0) + 1,
+          });
+          setQueueCount(arbitrator.getQueueLength());
+          playNext();
+          return;
+        }
+      }
+
       setErrorMsg('Unable to load voice commentary clip.');
       setStatus('Error');
       setCurrentText(null);
-      setCurrentIsFallback(false);
+      setCurrentSourceKind(null);
       playNext();
     };
 
@@ -201,7 +267,7 @@ export function VoiceCommentaryPlayer({
     }
   }, [muted, volume]);
 
-  // Enqueue incoming live voice events chronologically.
+  // Handle incoming live AI-generated voice commentary events.
   useEffect(() => {
     if (!enabled || !latestEvent || latestEvent.matchId !== matchId) {
       return;
@@ -217,37 +283,68 @@ export function VoiceCommentaryPlayer({
       return;
     }
 
+    const isFallbackClip = Boolean(
+      latestEvent.isFallback || latestEvent.voiceCommentary?.isFallback,
+    );
+    if (isFallbackClip && match) {
+      // Prerecorded delivery rotation handles non-TTS deliveries with rich variety.
+      return;
+    }
+
     const eventTimeMs = Date.parse(latestEvent.createdAt);
-    if (Number.isFinite(eventTimeMs) && eventTimeMs < enabledAtMsRef.current - 5000) {
-      // Ignore historical/replayed clips from before voice was enabled.
+    if (
+      Number.isFinite(eventTimeMs) &&
+      eventTimeMs < enabledAtMsRef.current - 5000
+    ) {
       return;
     }
 
-    const key = `${latestEvent.matchId}:${latestEvent.innings}:${latestEvent.seq}:${latestEvent.isFallback ? 'fb' : 'ai'}`;
-    if (seenKeysRef.current.has(key)) {
+    const arbitrator = arbitratorRef.current;
+    if (!arbitrator) {
       return;
     }
-    seenKeysRef.current.add(key);
 
-    const nextQueue = [...queueRef.current, latestEvent].sort((a, b) => {
-      if (a.innings !== b.innings) {
-        return a.innings - b.innings;
-      }
-      return a.seq - b.seq;
-    });
-
-    while (nextQueue.length > MAX_QUEUE_SIZE) {
-      // Discard oldest stale clip when playback falls too far behind live play.
-      nextQueue.shift();
-    }
-
-    queueRef.current = nextQueue;
-    setQueueCount(nextQueue.length);
-
-    if (!paused && !isPlayingRef.current) {
+    const added = arbitrator.enqueueAiEvent(latestEvent, isPlayingRef.current);
+    setQueueCount(arbitrator.getQueueLength());
+    if (added && !paused && !isPlayingRef.current) {
       playNext();
     }
-  }, [enabled, latestEvent, matchId, paused, playNext]);
+  }, [enabled, latestEvent, match, matchId, paused, playNext]);
+
+  // Handle live cricket deliveries with non-repeating prerecorded commentary rotation.
+  useEffect(() => {
+    if (!enabled || !match || !latestBall || latestBall.matchId !== matchId) {
+      return;
+    }
+
+    if (typeof document !== 'undefined' && document.hidden) {
+      baselineSeqRef.current = Math.max(baselineSeqRef.current, latestBall.seq);
+      return;
+    }
+
+    if (latestBall.seq <= baselineSeqRef.current) {
+      return;
+    }
+
+    baselineSeqRef.current = latestBall.seq;
+
+    const selector = selectorRef.current;
+    const arbitrator = arbitratorRef.current;
+    if (!selector || !arbitrator) {
+      return;
+    }
+
+    const added = arbitrator.enqueuePrerecordedDelivery(
+      latestBall,
+      match,
+      selector,
+      isPlayingRef.current,
+    );
+    setQueueCount(arbitrator.getQueueLength());
+    if (added > 0 && !paused && !isPlayingRef.current) {
+      playNext();
+    }
+  }, [enabled, latestBall, match, matchId, paused, playNext]);
 
   function handleToggleEnable() {
     if (enabled) {
@@ -259,11 +356,14 @@ export function VoiceCommentaryPlayer({
       return;
     }
 
-    // User click satisfies browser autoplay policy.
+    // User click satisfies browser autoplay policy; skip historical deliveries.
     if (!audioRef.current) {
       audioRef.current = new Audio();
     }
     enabledAtMsRef.current = Date.now();
+    if (latestBall && latestBall.seq > baselineSeqRef.current) {
+      baselineSeqRef.current = latestBall.seq;
+    }
     setEnabled(true);
     setPaused(false);
     setErrorMsg(null);
@@ -335,21 +435,23 @@ export function VoiceCommentaryPlayer({
             )}
           </div>
 
-          {enabled && status === 'Speaking' && (
+          {enabled && status === 'Speaking' && currentSourceKind && (
             <span
               className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                currentIsFallback
+                currentSourceKind === 'PRERECORDED'
                   ? 'border-amber-500/30 bg-amber-500/15 text-amber-800'
                   : 'border-light-primary/30 bg-light-primary-container text-light-on-primary-container'
               }`}
             >
-              {currentIsFallback ? 'Prerecorded Fallback' : 'AI Generated Audio'}
+              {currentSourceKind === 'PRERECORDED'
+                ? 'Prerecorded Commentary'
+                : 'AI Generated Audio'}
             </span>
           )}
 
           {enabled && ttsUnavailable && status !== 'Speaking' && (
             <span className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-              TTS Unavailable — Fallback Ready
+              TTS Unavailable — Prerecorded Rotation Active
             </span>
           )}
         </div>
@@ -399,7 +501,7 @@ export function VoiceCommentaryPlayer({
       {enabled && currentText && (
         <p className="mt-2 border-t border-light-outline pt-2 text-xs text-light-on-surface dark:border-outline dark:text-on-surface">
           <span className="font-semibold text-light-primary dark:text-primary">
-            {currentIsFallback ? 'Fallback Ambience: ' : 'Speaking: '}
+            {currentSourceKind === 'PRERECORDED' ? 'Commentary: ' : 'Speaking: '}
           </span>
           {currentText}
         </p>
