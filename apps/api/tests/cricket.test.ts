@@ -329,5 +329,61 @@ describe('Cricket Match Engine & Simulator', () => {
       const missingRes = await request(app).get('/api/matches/nonexistent/balls');
       expect(missingRes.status).toBe(404);
     });
+
+    it('keeps demo match always-live with <= 3000ms interval and auto-resets completed demo match without deleting historical balls', async () => {
+      const defaultSim = new MatchSimulator();
+      expect(defaultSim.getIntervalMs()).toBeLessThanOrEqual(3000);
+
+      await ensureDemoMatch();
+      await recordDelivery(DEMO_MATCH_ID, {
+        runs: 4,
+        extras: 0,
+        extraType: null,
+        wicket: false,
+      });
+      await recordDelivery(DEMO_MATCH_ID, {
+        runs: 6,
+        extras: 0,
+        extraType: null,
+        wicket: false,
+      });
+
+      await prisma.match.update({
+        where: { id: DEMO_MATCH_ID },
+        data: { status: MatchStatus.COMPLETED, currentInnings: 2 },
+      });
+
+      const alwaysLiveSim = new MatchSimulator({
+        matchId: DEMO_MATCH_ID,
+        intervalMs: 60000,
+        autoResetDemoOnComplete: true,
+        outcomeGenerator: () => ({
+          runs: 1,
+          extras: 0,
+          extraType: null,
+          wicket: false,
+        }),
+      });
+
+      try {
+        const started = await alwaysLiveSim.start();
+        expect(started).toBe(true);
+        expect(alwaysLiveSim.isRunning()).toBe(true);
+
+        const delivery = await alwaysLiveSim.tick();
+        expect(delivery?.ball.seq).toBe(3);
+        expect(delivery?.match.id).toBe(DEMO_MATCH_ID);
+        expect(delivery?.match.status).toBe(MatchStatus.LIVE);
+        expect(delivery?.innings.runs).toBe(1);
+
+        const allBalls = await prisma.ball.findMany({
+          where: { matchId: DEMO_MATCH_ID },
+          orderBy: { seq: 'asc' },
+        });
+        expect(allBalls.map((b) => b.seq)).toEqual([1, 2, 3]);
+      } finally {
+        await alwaysLiveSim.stop();
+      }
+    });
   });
 });

@@ -20,9 +20,9 @@ import {
   fetchChatMessages,
   fetchLeaderboard,
   fetchMatchBalls,
+  fetchMatchById,
   fetchMatchCommentary,
   fetchMatchScorecard,
-  fetchMatches,
 } from '@/services/matches';
 import { mergeMatchCommentary } from '@/lib/commentaryMerge';
 import { useMatchWebSocket, type WebSocketStatus } from './useMatchWebSocket';
@@ -105,42 +105,62 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
     let active = true;
     setLoading(true);
     setError(null);
+    setMatch(null);
+    setBalls([]);
+    setCommentariesBySeq({});
+    setLatestVoiceEvent(null);
+    setChatMessages([]);
+    setLeaderboard([]);
+    setLeaderboardError(null);
+    setScorecard(null);
+    setInitialSeq(0);
 
     async function hydrate() {
+      // Load secondary panels in parallel without blocking the scoreboard or WebSocket.
+      void fetchMatchCommentary(matchId)
+        .then((res) => {
+          if (!active) return;
+          setCommentariesBySeq((prev) =>
+            mergeMatchCommentary(prev, res.commentaries, matchId),
+          );
+        })
+        .catch(() => undefined);
+
+      void fetchLeaderboard(matchId)
+        .then((res) => {
+          if (!active) return;
+          setLeaderboard(res.leaderboard);
+          setLeaderboardError(null);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setLeaderboardError(
+            err instanceof Error ? err.message : 'Failed to load leaderboard.',
+          );
+        });
+
+      void fetchChatMessages(matchId)
+        .then((res) => {
+          if (!active) return;
+          setChatMessages(res.messages);
+        })
+        .catch(() => undefined);
+
+      void fetchMatchScorecard(matchId)
+        .then((res) => {
+          if (!active) return;
+          setScorecard(res);
+        })
+        .catch(() => undefined);
+
       try {
-        const matchesRes = await fetchMatches();
-        const found = matchesRes.matches.find((m) => m.id === matchId) ?? null;
-
-        if (!found) {
-          if (active) {
-            setMatch(null);
-            setError('Match not found.');
-            setLoading(false);
-          }
-          return;
-        }
-
-        const [
-          ballsRes,
-          commentaryRes,
-          leaderboardRes,
-          chatRes,
-          scorecardRes,
-        ] = await Promise.all([
+        const [matchRes, ballsRes] = await Promise.all([
+          fetchMatchById(matchId),
           fetchMatchBalls(matchId, 0),
-          fetchMatchCommentary(matchId),
-          fetchLeaderboard(matchId),
-          fetchChatMessages(matchId),
-          fetchMatchScorecard(matchId),
         ]);
 
         if (!active) {
           return;
-        }
-
-        const commentaryMap: Record<number, BallCommentaryDto> = {};
-        for (const item of commentaryRes.commentaries) {
-          commentaryMap[item.seq] = item;
         }
 
         const maxSeq =
@@ -148,21 +168,16 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
             ? ballsRes.balls[ballsRes.balls.length - 1]!.seq
             : 0;
 
-        setMatch(found);
+        setMatch(matchRes.match);
         setBalls(ballsRes.balls);
-        setCommentariesBySeq(commentaryMap);
-        setLeaderboard(leaderboardRes.leaderboard);
-        setChatMessages(chatRes.messages);
-        setScorecard(scorecardRes);
         setInitialSeq(maxSeq);
+        setLoading(false);
       } catch (err) {
         if (active) {
+          setMatch(null);
           setError(
             err instanceof Error ? err.message : 'Failed to load match data.',
           );
-        }
-      } finally {
-        if (active) {
           setLoading(false);
         }
       }

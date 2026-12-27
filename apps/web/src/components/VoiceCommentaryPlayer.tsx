@@ -29,7 +29,7 @@ type PlaybackStatus =
   | 'Paused'
   | 'Error';
 
-const MAX_QUEUE_SIZE = 5;
+const MAX_QUEUE_SIZE = 2;
 const STORAGE_MUTED_KEY = 'krikbuzz_voice_muted';
 const STORAGE_VOLUME_KEY = 'krikbuzz_voice_volume';
 
@@ -439,19 +439,13 @@ export function VoiceCommentaryPlayer({
             <span
               className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                 currentSourceKind === 'PRERECORDED'
-                  ? 'border-amber-500/30 bg-amber-500/15 text-amber-800'
+                  ? 'border-light-secondary/30 bg-light-secondary-container text-light-on-secondary-container'
                   : 'border-light-primary/30 bg-light-primary-container text-light-on-primary-container'
               }`}
             >
               {currentSourceKind === 'PRERECORDED'
-                ? 'Prerecorded Commentary'
+                ? 'Live Voice'
                 : 'AI Generated Audio'}
-            </span>
-          )}
-
-          {enabled && ttsUnavailable && status !== 'Speaking' && (
-            <span className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-              TTS Unavailable — Prerecorded Rotation Active
             </span>
           )}
         </div>

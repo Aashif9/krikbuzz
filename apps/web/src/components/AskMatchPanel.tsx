@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError } from '@/services/apiClient';
 import { askMatch } from '@/services/matches';
 
@@ -35,6 +35,13 @@ export function AskMatchPanel({ matchId }: AskMatchPanelProps) {
   const [history, setHistory] = useState<QaHistoryEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setQuestion('');
+    setAnswer(null);
+    setHistory([]);
+    setErrorMsg(null);
+  }, [matchId]);
 
   async function submitQuestion(rawQuestion: string) {
     const trimmed = rawQuestion.trim();

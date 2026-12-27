@@ -637,11 +637,8 @@ export class DeliveryAudioArbitrator {
       return false;
     }
 
-    if (
-      clip.priority === 'ordinary' &&
-      isPlaying &&
-      this.queue.length >= 1
-    ) {
+    // Skip ordinary ball commentary whenever audio is already playing to prevent overlap or lag.
+    if (clip.priority === 'ordinary' && isPlaying) {
       return false;
     }
 

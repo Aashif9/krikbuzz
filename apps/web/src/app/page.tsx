@@ -101,6 +101,8 @@ export default function HomePage() {
           return;
         }
         setMatches(matchesRes.matches);
+        // Render match list and live scores immediately without waiting for secondary panels.
+        setLoading(false);
 
         const featured =
           matchesRes.matches.find((m) => m.status === 'LIVE') ??
@@ -108,31 +110,36 @@ export default function HomePage() {
           matchesRes.matches[0];
 
         if (featured) {
-          const [ballsRes, commRes, lbRes] = await Promise.all([
-            fetchMatchBalls(featured.id, 0),
-            fetchMatchCommentary(featured.id),
+          void Promise.allSettled([
+            fetchMatchBalls(featured.id, 0, 5),
+            fetchMatchCommentary(featured.id, 3),
             fetchLeaderboard(featured.id),
-          ]);
-          if (!active) {
-            return;
-          }
-          const maxSeq =
-            ballsRes.balls.length > 0
-              ? ballsRes.balls[ballsRes.balls.length - 1]!.seq
-              : 0;
-          setInitialSeq(maxSeq);
-          setRecentBalls(ballsRes.balls.slice(-5));
-          setCommentaries(commRes.commentaries.slice(-3).reverse());
-          setLeaderboard(lbRes.leaderboard);
+          ]).then(([ballsOutcome, commOutcome, lbOutcome]) => {
+            if (!active) {
+              return;
+            }
+            if (ballsOutcome.status === 'fulfilled') {
+              const balls = ballsOutcome.value.balls;
+              const maxSeq =
+                balls.length > 0 ? balls[balls.length - 1]!.seq : 0;
+              setInitialSeq(maxSeq);
+              setRecentBalls(balls.slice(-5));
+            }
+            if (commOutcome.status === 'fulfilled') {
+              setCommentaries(
+                commOutcome.value.commentaries.slice(-3).reverse(),
+              );
+            }
+            if (lbOutcome.status === 'fulfilled') {
+              setLeaderboard(lbOutcome.value.leaderboard);
+            }
+          });
         }
       } catch (err) {
         if (active) {
           setError(
             err instanceof Error ? err.message : 'Unable to load matches.',
           );
-        }
-      } finally {
-        if (active) {
           setLoading(false);
         }
       }

@@ -23,7 +23,11 @@ import {
   type SendChatDependencies,
 } from '../services/chat.service';
 import type { CommentaryService } from '../services/commentary.service';
-import { getBallsSince, listMatches } from '../services/cricketScoring.service';
+import {
+  getBallsSince,
+  getMatchById,
+  listMatches,
+} from '../services/cricketScoring.service';
 import type { BallEventPublisher } from '../services/eventPublisher.service';
 import {
   DEMO_MATCH_ID,
@@ -48,6 +52,21 @@ const sinceQuerySchema = z.object({
     .int('since must be an integer')
     .min(0, 'since must be non-negative')
     .default(0),
+  limit: z.coerce
+    .number()
+    .int('limit must be an integer')
+    .min(1, 'limit must be at least 1')
+    .max(500, 'limit cannot exceed 500')
+    .optional(),
+});
+
+const commentaryQuerySchema = z.object({
+  limit: z.coerce
+    .number()
+    .int('limit must be an integer')
+    .min(1, 'limit must be at least 1')
+    .max(500, 'limit cannot exceed 500')
+    .optional(),
 });
 
 export interface MatchesRouterOptions {
@@ -84,6 +103,22 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
   });
 
   router.get(
+    '/:id',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const match = await getMatchById(matchId);
+        res.status(200).json({ match });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
     '/:id/scorecard',
     async (req: Request, res: Response, next: NextFunction) => {
       try {
@@ -108,8 +143,8 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
           throw new AppError(400, 'Match id is required');
         }
 
-        const { since } = sinceQuerySchema.parse(req.query);
-        const balls = await getBallsSince(matchId, since);
+        const { since, limit } = sinceQuerySchema.parse(req.query);
+        const balls = await getBallsSince(matchId, since, { limit });
         res.status(200).json({ balls });
       } catch (error) {
         next(error);
@@ -126,10 +161,19 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
           throw new AppError(400, 'Match id is required');
         }
 
-        const rows = await prisma.ballCommentary.findMany({
-          where: { matchId },
-          orderBy: { seq: 'asc' },
-        });
+        const { limit } = commentaryQuerySchema.parse(req.query);
+        const rows = limit
+          ? (
+              await prisma.ballCommentary.findMany({
+                where: { matchId },
+                orderBy: { seq: 'desc' },
+                take: limit,
+              })
+            ).reverse()
+          : await prisma.ballCommentary.findMany({
+              where: { matchId },
+              orderBy: { seq: 'asc' },
+            });
 
         res.status(200).json({
           commentaries: rows.map((row) => ({

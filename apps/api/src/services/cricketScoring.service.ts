@@ -583,14 +583,30 @@ export async function listMatches(): Promise<MatchDto[]> {
 export async function getBallsSince(
   matchId: string,
   sinceSeq: number,
+  options: { limit?: number } = {},
 ): Promise<BallDto[]> {
-  const match = await prisma.match.findUnique({
-    where: { id: matchId },
-    select: { id: true },
-  });
+  if (options.limit !== undefined && options.limit > 0) {
+    const recentBalls = await prisma.ball.findMany({
+      where: {
+        matchId,
+        seq: { gt: sinceSeq },
+      },
+      orderBy: { seq: 'desc' },
+      take: options.limit,
+    });
 
-  if (!match) {
-    throw new AppError(404, 'Match not found');
+    if (recentBalls.length === 0) {
+      const match = await prisma.match.findUnique({
+        where: { id: matchId },
+        select: { id: true },
+      });
+      if (!match) {
+        throw new AppError(404, 'Match not found');
+      }
+      return [];
+    }
+
+    return recentBalls.reverse().map(toBallDto);
   }
 
   const balls = await prisma.ball.findMany({
@@ -600,6 +616,17 @@ export async function getBallsSince(
     },
     orderBy: { seq: 'asc' },
   });
+
+  if (balls.length === 0) {
+    const match = await prisma.match.findUnique({
+      where: { id: matchId },
+      select: { id: true },
+    });
+    if (!match) {
+      throw new AppError(404, 'Match not found');
+    }
+    return [];
+  }
 
   return balls.map(toBallDto);
 }

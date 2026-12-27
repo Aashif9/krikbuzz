@@ -140,7 +140,7 @@ export default function AdminPage() {
                 { id: 'ai', label: 'AI Control Centre' },
                 { id: 'matches', label: 'Matches & Scoring' },
                 { id: 'teams', label: 'Teams & Players' },
-                { id: 'simulator', label: 'Demo Simulator' },
+                { id: 'simulator', label: 'Match Simulator' },
               ] as Array<{ id: AdminSection; label: string }>
             ).map((tab) => (
               <button
@@ -273,10 +273,10 @@ export default function AdminPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-light-outline pb-4">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-light-warning">
-                Automated Demo Engine
+                Automated Match Engine
               </p>
               <h2 className="mt-1 font-display text-2xl font-bold text-light-on-surface">
-                Demo Match Simulator
+                Live Match Simulator
               </h2>
             </div>
 

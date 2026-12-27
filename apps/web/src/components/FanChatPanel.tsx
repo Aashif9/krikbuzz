@@ -27,6 +27,11 @@ export function FanChatPanel({
   const listRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
 
+  useEffect(() => {
+    setText('');
+    setErrorMsg(null);
+  }, [matchId]);
+
   function handleListScroll() {
     const el = listRef.current;
     if (!el) {

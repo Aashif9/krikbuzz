@@ -31,6 +31,7 @@ const simulator = new MatchSimulator({
   publisher,
   redisUrl: env.redisUrl,
   commentaryService,
+  autoResetDemoOnComplete: true,
 });
 const simulators = new Map<string, MatchSimulator>([
   [simulator.getMatchId(), simulator],

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import type Redis from 'ioredis';
 import { createRedisClient } from '../utils/redis';
-import { ExtraType, MatchFormat, MatchStatus, Prisma } from '@prisma/client';
+import { ExtraType, InningsStatus, MatchFormat, MatchStatus, Prisma } from '@prisma/client';
 import { env } from '../config/env';
 import { prisma } from '../config/prisma';
 import { logger } from '../utils/logger';
@@ -19,7 +19,7 @@ import type { BallEventPublisher } from './eventPublisher.service';
 import type { CommentaryService } from './commentary.service';
 
 export const DEMO_MATCH_ID = 'demo';
-const DEFAULT_INTERVAL_MS = 2500;
+const DEFAULT_INTERVAL_MS = 2800;
 const REDIS_LEASE_TTL_MS = 10000;
 const REDIS_LEASE_RENEW_MS = 4000;
 
@@ -62,12 +62,94 @@ function hashMatchIdToLockKey(matchId: string): number {
   return hash | 0;
 }
 
-export async function ensureDemoMatch(): Promise<void> {
+export async function resetDemoMatch(): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM matches WHERE id = ${DEMO_MATCH_ID} FOR UPDATE
+    `;
+    if (locked.length === 0) {
+      return;
+    }
+
+    const existing = await tx.match.findUnique({
+      where: { id: DEMO_MATCH_ID },
+      select: { id: true, status: true },
+    });
+    if (!existing || existing.status !== MatchStatus.COMPLETED) {
+      return;
+    }
+
+    // Preserve historical balls and commentary so sequence numbers remain strictly increasing.
+    await tx.innings.upsert({
+      where: {
+        matchId_inningsNumber: {
+          matchId: DEMO_MATCH_ID,
+          inningsNumber: 1,
+        },
+      },
+      update: {
+        status: InningsStatus.IN_PROGRESS,
+        runs: 0,
+        wickets: 0,
+        legalBalls: 0,
+        strikerId: null,
+        nonStrikerId: null,
+        bowlerId: null,
+        strikerName: null,
+        nonStrikerName: null,
+        bowlerName: null,
+      },
+      create: {
+        matchId: DEMO_MATCH_ID,
+        inningsNumber: 1,
+        status: InningsStatus.IN_PROGRESS,
+      },
+    });
+
+    await tx.innings.updateMany({
+      where: { matchId: DEMO_MATCH_ID, inningsNumber: 2 },
+      data: {
+        status: InningsStatus.NOT_STARTED,
+        runs: 0,
+        wickets: 0,
+        legalBalls: 0,
+        strikerId: null,
+        nonStrikerId: null,
+        bowlerId: null,
+        strikerName: null,
+        nonStrikerName: null,
+        bowlerName: null,
+      },
+    });
+
+    await tx.match.update({
+      where: { id: DEMO_MATCH_ID },
+      data: {
+        status: MatchStatus.LIVE,
+        currentInnings: 1,
+        resultType: null,
+        winnerTeam: null,
+        resultText: null,
+        isSimulated: true,
+      },
+    });
+  });
+
+  await ensureDemoSquads(DEMO_MATCH_ID);
+}
+
+export async function ensureDemoMatch(
+  options: { resetIfCompleted?: boolean } = {},
+): Promise<void> {
   const existing = await prisma.match.findUnique({
     where: { id: DEMO_MATCH_ID },
   });
 
   if (existing) {
+    if (existing.status === MatchStatus.COMPLETED && options.resetIfCompleted) {
+      await resetDemoMatch();
+      return;
+    }
     if (!existing.team1Id || !existing.team2Id) {
       await ensureDemoSquads(DEMO_MATCH_ID);
     }
@@ -279,6 +361,7 @@ export interface MatchSimulatorOptions {
   publisher?: BallEventPublisher;
   redisUrl?: string;
   commentaryService?: CommentaryService;
+  autoResetDemoOnComplete?: boolean;
 }
 
 export class MatchSimulator {
@@ -289,6 +372,7 @@ export class MatchSimulator {
   private readonly publisher?: BallEventPublisher;
   private readonly lease: SimulatorLease;
   private readonly commentaryService?: CommentaryService;
+  private readonly autoResetDemoOnComplete: boolean;
 
   private timer: NodeJS.Timeout | null = null;
   private inFlightTick: Promise<RecordedDeliveryResult | null> | null = null;
@@ -301,9 +385,14 @@ export class MatchSimulator {
     this.outcomeGenerator = options.outcomeGenerator ?? pickDeliveryOutcome;
     this.publisher = options.publisher;
     this.commentaryService = options.commentaryService;
+    this.autoResetDemoOnComplete = options.autoResetDemoOnComplete ?? false;
     this.lease = options.redisUrl
       ? new RedisSimulatorLease(this.matchId, options.redisUrl)
       : new PostgresAdvisoryLockLease(this.matchId);
+  }
+
+  getIntervalMs(): number {
+    return this.intervalMs;
   }
 
   isRunning(): boolean {
@@ -328,7 +417,9 @@ export class MatchSimulator {
     }
 
     if (this.matchId === DEMO_MATCH_ID) {
-      await ensureDemoMatch();
+      await ensureDemoMatch({
+        resetIfCompleted: this.autoResetDemoOnComplete,
+      });
     }
 
     const targetMatch = await prisma.match.findUnique({
@@ -364,6 +455,10 @@ export class MatchSimulator {
     });
 
     if (result === null) {
+      if (this.matchId === DEMO_MATCH_ID && this.autoResetDemoOnComplete) {
+        await resetDemoMatch();
+        return null;
+      }
       this.running = false;
       if (this.timer) {
         clearInterval(this.timer);

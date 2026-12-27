@@ -4,6 +4,7 @@ import type {
   LeaderboardResponse,
   MatchBallsResponse,
   MatchCommentaryResponse,
+  MatchDto,
   MatchPredictionsResponse,
   MatchScorecardResponse,
   MatchesResponse,
@@ -17,6 +18,14 @@ export async function fetchMatches(): Promise<MatchesResponse> {
   return apiRequest<MatchesResponse>('/api/matches');
 }
 
+export async function fetchMatchById(
+  matchId: string,
+): Promise<{ match: MatchDto }> {
+  return apiRequest<{ match: MatchDto }>(
+    `/api/matches/${encodeURIComponent(matchId)}`,
+  );
+}
+
 export async function fetchMatchScorecard(
   matchId: string,
 ): Promise<MatchScorecardResponse> {
@@ -28,17 +37,24 @@ export async function fetchMatchScorecard(
 export async function fetchMatchBalls(
   matchId: string,
   since = 0,
+  limit?: number,
 ): Promise<MatchBallsResponse> {
+  const params = new URLSearchParams({ since: String(since) });
+  if (limit !== undefined) {
+    params.set('limit', String(limit));
+  }
   return apiRequest<MatchBallsResponse>(
-    `/api/matches/${encodeURIComponent(matchId)}/balls?since=${since}`,
+    `/api/matches/${encodeURIComponent(matchId)}/balls?${params.toString()}`,
   );
 }
 
 export async function fetchMatchCommentary(
   matchId: string,
+  limit?: number,
 ): Promise<MatchCommentaryResponse> {
+  const query = limit !== undefined ? `?limit=${limit}` : '';
   return apiRequest<MatchCommentaryResponse>(
-    `/api/matches/${encodeURIComponent(matchId)}/commentary`,
+    `/api/matches/${encodeURIComponent(matchId)}/commentary${query}`,
   );
 }
 

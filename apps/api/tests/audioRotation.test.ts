@@ -406,5 +406,32 @@ describe('Prerecorded Cricket Commentary Audio Rotation System', () => {
         arbitrator.enqueuePrerecordedDelivery(ballB, matchB, selector, false),
       ).toBe(1);
     });
+
+    it('skips ordinary ball commentary when another clip is already playing to prevent lag or overlap', () => {
+      const selector = new CommentaryAudioSelector({
+        storage: createMemoryStorage(),
+      });
+      const arbitrator = new DeliveryAudioArbitrator(2);
+      const match = makeMatch();
+
+      const skippedDot = arbitrator.enqueuePrerecordedDelivery(
+        makeBall({ seq: 1, runs: 0 }),
+        match,
+        selector,
+        true,
+      );
+      expect(skippedDot).toBe(0);
+      expect(arbitrator.getQueueLength()).toBe(0);
+
+      // Important boundary/wicket events still queue cleanly
+      const queuedFour = arbitrator.enqueuePrerecordedDelivery(
+        makeBall({ seq: 2, runs: 4 }),
+        match,
+        selector,
+        true,
+      );
+      expect(queuedFour).toBe(1);
+      expect(arbitrator.getQueueLength()).toBe(1);
+    });
   });
 });
