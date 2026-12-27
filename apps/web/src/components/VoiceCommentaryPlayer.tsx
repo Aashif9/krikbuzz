@@ -52,11 +52,11 @@ export function VoiceCommentaryPlayer({
   initialMaxSeq = 0,
   latestEvent,
 }: VoiceCommentaryPlayerProps) {
-  const [enabled, setEnabled] = useState(false);
+  const [enabled, setEnabled] = useState(true);
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(0.85);
-  const [status, setStatus] = useState<PlaybackStatus>('Off');
+  const [status, setStatus] = useState<PlaybackStatus>('Listening');
   const [currentText, setCurrentText] = useState<string | null>(null);
   const [currentSourceKind, setCurrentSourceKind] = useState<
     'AI' | 'PRERECORDED' | null
@@ -69,7 +69,7 @@ export function VoiceCommentaryPlayer({
   const selectorRef = useRef<CommentaryAudioSelector | null>(null);
   const arbitratorRef = useRef<DeliveryAudioArbitrator | null>(null);
   const isPlayingRef = useRef(false);
-  const enabledAtMsRef = useRef<number>(0);
+  const enabledAtMsRef = useRef<number>(Date.now());
   const baselineSeqRef = useRef<number>(initialMaxSeq);
 
   if (!selectorRef.current) {
@@ -252,9 +252,16 @@ export function VoiceCommentaryPlayer({
 
     void audio.play().catch(() => {
       isPlayingRef.current = false;
-      setStatus('Paused');
-      setPaused(true);
-      setErrorMsg('Browser blocked autoplay. Press Play to resume.');
+      setStatus('Listening');
+      const unlock = () => {
+        window.removeEventListener('pointerdown', unlock);
+        window.removeEventListener('keydown', unlock);
+        if (enabled && !isPlayingRef.current) {
+          playNext();
+        }
+      };
+      window.addEventListener('pointerdown', unlock, { once: true });
+      window.addEventListener('keydown', unlock, { once: true });
     });
   }, [enabled, muted, paused, volume]);
 
@@ -396,21 +403,59 @@ export function VoiceCommentaryPlayer({
   return (
     <section
       aria-label="Live voice commentary"
-      className="rounded-md border border-light-outline bg-light-surface-card px-4 py-3 shadow-sm dark:border-outline dark:bg-surface-card"
+      className="rounded-md border border-light-outline bg-light-surface-card px-4 py-2.5 shadow-sm dark:border-outline dark:bg-surface-card"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
             onClick={handleToggleEnable}
             aria-pressed={enabled}
-            className={`rounded px-3 py-1.5 text-xs font-bold transition ${
+            aria-label={
+              enabled ? 'Disable voice commentary' : 'Enable voice commentary'
+            }
+            title={
+              enabled ? 'Disable voice commentary' : 'Enable voice commentary'
+            }
+            className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border transition ${
               enabled
-                ? 'bg-light-primary text-light-on-primary dark:bg-primary dark:text-on-primary'
-                : 'border border-light-outline bg-light-surface text-light-on-surface hover:border-light-primary dark:border-outline dark:bg-surface dark:text-on-surface dark:hover:border-primary'
+                ? 'border-light-primary bg-light-primary text-light-on-primary dark:border-primary dark:bg-primary dark:text-on-primary'
+                : 'border-light-outline bg-light-surface text-light-on-surface-muted hover:border-light-primary dark:border-outline dark:bg-surface dark:text-on-surface-muted dark:hover:border-primary'
             }`}
           >
-            {enabled ? 'Disable Voice Commentary' : 'Enable Voice Commentary'}
+            {enabled ? (
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-4 w-4"
+                aria-hidden="true"
+              >
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+              </svg>
+            ) : (
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-4 w-4"
+                aria-hidden="true"
+              >
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <line x1="23" y1="9" x2="17" y2="15" />
+                <line x1="17" y1="9" x2="23" y2="15" />
+              </svg>
+            )}
           </button>
 
           <div className="flex items-center gap-2 text-xs">
@@ -426,7 +471,7 @@ export function VoiceCommentaryPlayer({
               }`}
             />
             <span className="font-mono font-semibold text-light-on-surface dark:text-on-surface">
-              {status}
+              {enabled ? status : 'Off'}
             </span>
             {enabled && queueCount > 0 && (
               <span className="font-mono text-[11px] text-light-on-surface-muted dark:text-on-surface-muted">
@@ -434,72 +479,30 @@ export function VoiceCommentaryPlayer({
               </span>
             )}
           </div>
-
-          {enabled && status === 'Speaking' && currentSourceKind && (
-            <span
-              className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                currentSourceKind === 'PRERECORDED'
-                  ? 'border-light-secondary/30 bg-light-secondary-container text-light-on-secondary-container'
-                  : 'border-light-primary/30 bg-light-primary-container text-light-on-primary-container'
-              }`}
-            >
-              {currentSourceKind === 'PRERECORDED'
-                ? 'Live Voice'
-                : 'Voice Commentary'}
-            </span>
-          )}
         </div>
 
         {enabled && (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleTogglePause}
-              className="rounded border border-light-outline px-2.5 py-1 text-xs font-semibold text-light-on-surface hover:bg-light-surface-elevated dark:border-outline dark:text-on-surface dark:hover:bg-surface-elevated"
-            >
-              {paused ? 'Play' : 'Pause'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMuted((prev) => !prev)}
-              aria-pressed={muted}
-              className="rounded border border-light-outline px-2.5 py-1 text-xs font-semibold text-light-on-surface hover:bg-light-surface-elevated dark:border-outline dark:text-on-surface dark:hover:bg-surface-elevated"
-            >
-              {muted ? 'Unmute' : 'Mute'}
-            </button>
-
-            <label className="flex items-center gap-1.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
-              <span>Vol</span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={muted ? 0 : volume}
-                onChange={(e) => {
-                  const nextVol = Number(e.target.value);
-                  setVolume(nextVol);
-                  if (muted && nextVol > 0) {
-                    setMuted(false);
-                  }
-                }}
-                aria-label="Voice commentary volume"
-                className="h-1.5 w-20 accent-light-primary dark:accent-primary"
-              />
-            </label>
-          </div>
+          <label className="flex items-center gap-1.5 text-xs text-light-on-surface-muted dark:text-on-surface-muted">
+            <span>Vol</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={muted ? 0 : volume}
+              onChange={(e) => {
+                const nextVol = Number(e.target.value);
+                setVolume(nextVol);
+                if (muted && nextVol > 0) {
+                  setMuted(false);
+                }
+              }}
+              aria-label="Voice commentary volume"
+              className="h-1.5 w-20 accent-light-primary dark:accent-primary"
+            />
+          </label>
         )}
       </div>
-
-      {enabled && currentText && (
-        <p className="mt-2 border-t border-light-outline pt-2 text-xs text-light-on-surface dark:border-outline dark:text-on-surface">
-          <span className="font-semibold text-light-primary dark:text-primary">
-            {currentSourceKind === 'PRERECORDED' ? 'Commentary: ' : 'Speaking: '}
-          </span>
-          {currentText}
-        </p>
-      )}
 
       {errorMsg && (
         <p

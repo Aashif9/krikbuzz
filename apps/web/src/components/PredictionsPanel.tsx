@@ -195,15 +195,12 @@ export function PredictionsPanel({
     setErrorMsg(null);
 
     try {
-      const res = await submitPrediction(match.id, {
+      await submitPrediction(match.id, {
         innings: match.currentInnings,
         over: nextOpenOver,
         bucket: selectedBucket,
       });
       await loadPredictions();
-      setSuccessMsg(
-        `Submitted "${res.prediction.bucket}" for Innings ${res.prediction.innings}, Over ${res.prediction.over}.`,
-      );
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         void loadPredictions();
@@ -317,7 +314,7 @@ export function PredictionsPanel({
           </div>
         )}
 
-        {successMsg && (
+        {successMsg && !existingPrediction && (
           <p
             role="status"
             className="rounded bg-light-primary-container px-3 py-2 text-xs font-semibold text-light-on-primary-container dark:bg-primary-container dark:text-on-primary-container"

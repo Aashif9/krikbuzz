@@ -90,23 +90,10 @@ export function FanChatPanel({
       aria-label="Live fan chat"
       className="flex flex-col rounded-md border border-light-outline bg-light-surface-card p-5 shadow-sm sm:p-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-light-outline pb-4">
-        <div>
-          <h2 className="font-display text-lg font-bold text-light-on-surface">
-            Fan Chat
-          </h2>
-          <p className="mt-0.5 text-xs text-light-on-surface-muted">
-            Realtime match chat • AI-moderated • Max 5 messages per 10 seconds
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="rounded-full border border-light-primary/30 bg-light-primary-container px-2.5 py-0.5 text-[11px] font-semibold text-light-on-primary-container">
-            AI Moderated
-          </span>
-          <span className="rounded-full border border-light-outline bg-light-surface-elevated px-2.5 py-0.5 font-mono text-[11px] font-semibold text-light-on-surface-muted">
-            {messages.length}
-          </span>
-        </div>
+      <div className="border-b border-light-outline pb-3">
+        <h2 className="font-display text-lg font-bold text-light-on-surface">
+          Fan Chat
+        </h2>
       </div>
 
       <div
@@ -120,21 +107,22 @@ export function FanChatPanel({
           </p>
         ) : (
           messages.map((msg) => (
-            <div key={msg.id} className="py-3">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-xs font-bold text-light-primary dark:text-primary">
-                  {msg.userName}
+            <div
+              key={msg.id}
+              className="flex items-baseline justify-between gap-3 py-2.5"
+            >
+              <p className="min-w-0 flex-1 break-words text-sm text-light-on-surface dark:text-on-surface">
+                <span className="mr-2 font-bold text-light-primary dark:text-primary">
+                  {msg.userName}:
                 </span>
-                <span className="font-mono text-[10px] text-light-on-surface-muted dark:text-on-surface-muted">
-                  {new Date(msg.createdAt).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
-              </div>
-              <p className="mt-1 break-words text-sm text-light-on-surface dark:text-on-surface">
-                {msg.text}
+                <span>{msg.text}</span>
               </p>
+              <span className="shrink-0 font-mono text-[10px] text-light-on-surface-muted dark:text-on-surface-muted">
+                {new Date(msg.createdAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
             </div>
           ))
         )}

@@ -107,6 +107,16 @@ export const env = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? '7d',
   redisUrl: process.env.REDIS_URL?.trim() || undefined,
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() || undefined,
+  geminiChatModerationApiKey:
+    process.env.GEMINI_CHAT_MODERATION_API_KEY?.trim() ||
+    process.env.GEMINI_MODERATION_API_KEY?.trim() ||
+    undefined,
+  geminiCommentaryApiKey:
+    process.env.GEMINI_COMMENTARY_API_KEY?.trim() || undefined,
+  geminiAskMatchApiKey:
+    process.env.GEMINI_ASK_MATCH_API_KEY?.trim() ||
+    process.env.GEMINI_ASK_API_KEY?.trim() ||
+    undefined,
   geminiModel: defaultGeminiModel,
   geminiChatModerationModel:
     process.env.GEMINI_CHAT_MODERATION_MODEL?.trim() || defaultGeminiModel,

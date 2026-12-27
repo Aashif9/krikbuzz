@@ -248,8 +248,9 @@ export async function buildMatchFacts(matchId: string): Promise<MatchFacts> {
 function buildAskMatchPrompt(facts: MatchFacts, question: string): string {
   return [
     'You are a knowledgeable cricket analyst for Krikbuzz Live.',
-    'If the question is about this specific match (scores, wickets, overs, run rate, top scorer, players, target, recent balls, or match result), answer concisely using ONLY the verified JSON Facts below. Never invent match numbers, player names, or match events; if a requested match fact is null or missing from Facts, set "answerable" to false and explain that it is not available in the match record yet.',
-    'If the question is a general cricket question (cricket rules, formats, terminology, scoring, powerplay, LBW, DLS, etc.) not asking for unrecorded stats of this match, answer it accurately and concisely with "answerable": true, without inventing any match-specific facts.',
+    'Decide whether the Question is asking about THIS SPECIFIC LIVE MATCH or about GENERAL / OUTSIDE-MATCH CRICKET INFORMATION:',
+    '1. THIS SPECIFIC MATCH (this match score, wickets, overs, run rate, target, balls left, who is top scorer in this match, recent balls in this match, or unrecorded facts about this match like pitch report/weather): answer concisely using ONLY the verified JSON Facts below. Never invent match numbers or match events. If a requested fact about this match is null or missing from Facts, set "answerable" to false.',
+    '2. GENERAL OR OUTSIDE-MATCH CRICKET (cricket rules, formats, terminology, player career records or stats in ODI/Test/T20I, cricket history, ICC tournaments, or teams outside this match): answer accurately and concisely using your cricket knowledge with "answerable": true, without inventing any facts about this live match.',
     'Respond with JSON only: {"answerable": boolean, "answer": string}.',
     `Facts: ${JSON.stringify(facts)}`,
     `Question: ${JSON.stringify(question)}`,

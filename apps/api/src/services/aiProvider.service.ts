@@ -135,27 +135,44 @@ export function isValidProviderModel(
 
 export class GeminiAiProvider implements AiProvider {
   private readonly apiKey?: string;
+  private readonly hasExplicitApiKey: boolean;
   private readonly model: string;
   private readonly fetchFn: typeof fetch;
   private readonly workloadManager: AiWorkloadManager;
 
   constructor(options: GeminiProviderOptions = {}) {
+    this.hasExplicitApiKey = options.apiKey !== undefined;
     this.apiKey = options.apiKey ?? env.geminiApiKey;
     this.model = options.model ?? env.geminiModel;
     this.fetchFn = options.fetchFn ?? fetch;
     this.workloadManager = options.workloadManager ?? sharedAiWorkloadManager;
   }
 
+  private resolveApiKey(feature: AiFeature): string | undefined {
+    if (this.hasExplicitApiKey) {
+      return this.apiKey;
+    }
+    switch (feature) {
+      case 'CHAT_MODERATION':
+        return env.geminiChatModerationApiKey ?? this.apiKey;
+      case 'ASK_MATCH':
+        return env.geminiAskMatchApiKey ?? this.apiKey;
+      case 'COMMENTARY':
+      case 'SUMMARY':
+        return env.geminiCommentaryApiKey ?? this.apiKey;
+    }
+  }
+
   async generateText(request: AiGenerateRequest): Promise<string> {
-    if (!this.apiKey) {
+    const feature: AiFeature = request.feature ?? 'COMMENTARY';
+    const apiKey = this.resolveApiKey(feature);
+    if (!apiKey) {
       throw new AppError(503, 'AI provider is not configured');
     }
 
-    const feature: AiFeature = request.feature ?? 'COMMENTARY';
     const model = request.model ?? this.model;
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const apiKey = this.apiKey;
 
     return this.workloadManager.execute(
       feature,
