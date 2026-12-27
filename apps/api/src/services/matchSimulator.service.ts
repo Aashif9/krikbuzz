@@ -386,6 +386,7 @@ export class MatchSimulator {
   private standbyTimer: NodeJS.Timeout | null = null;
   private inFlightTick: Promise<RecordedDeliveryResult | null> | null = null;
   private running = false;
+  private stoppedExplicitly = false;
 
   constructor(options: MatchSimulatorOptions = {}) {
     this.matchId = options.matchId ?? DEMO_MATCH_ID;
@@ -413,7 +414,31 @@ export class MatchSimulator {
     return this.matchId;
   }
 
+  private scheduleStandbyRetry(): void {
+    if (
+      this.stoppedExplicitly ||
+      this.running ||
+      !this.retryOnLockMs ||
+      this.retryOnLockMs <= 0 ||
+      this.standbyTimer
+    ) {
+      return;
+    }
+    this.standbyTimer = setTimeout(() => {
+      this.standbyTimer = null;
+      void this.start().catch((error) => {
+        logger.error(
+          { err: error, matchId: this.matchId },
+          'MatchSimulator standby retry failed; rescheduling',
+        );
+        this.scheduleStandbyRetry();
+      });
+    }, this.retryOnLockMs);
+    this.standbyTimer.unref();
+  }
+
   async start(): Promise<boolean> {
+    this.stoppedExplicitly = false;
     if (this.standbyTimer) {
       clearTimeout(this.standbyTimer);
       this.standbyTimer = null;
@@ -428,18 +453,7 @@ export class MatchSimulator {
       console.log(
         `MatchSimulator: another instance holds the lock for match "${this.matchId}".`,
       );
-      if (this.retryOnLockMs && this.retryOnLockMs > 0) {
-        this.standbyTimer = setTimeout(() => {
-          this.standbyTimer = null;
-          void this.start().catch((error) => {
-            logger.error(
-              { err: error, matchId: this.matchId },
-              'MatchSimulator standby retry failed',
-            );
-          });
-        }, this.retryOnLockMs);
-        this.standbyTimer.unref();
-      }
+      this.scheduleStandbyRetry();
       return false;
     }
 
@@ -472,6 +486,7 @@ export class MatchSimulator {
     }
 
     this.running = true;
+    logger.info({ matchId: this.matchId }, 'MatchSimulator started');
     this.timer = setInterval(() => {
       void this.runTickSafely();
     }, this.intervalMs);
@@ -521,6 +536,7 @@ export class MatchSimulator {
   }
 
   async stop(): Promise<void> {
+    this.stoppedExplicitly = true;
     this.running = false;
     if (this.standbyTimer) {
       clearTimeout(this.standbyTimer);

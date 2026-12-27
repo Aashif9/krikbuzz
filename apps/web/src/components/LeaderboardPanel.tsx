@@ -92,7 +92,7 @@ export function LeaderboardPanel({
               {entries.map((entry, index) => (
                 <tr key={entry.userId}>
                   <td className="py-3 pr-3 font-mono font-bold text-light-warning tabular-nums dark:text-warning">
-                    #{entry.rank ?? index + 1}
+                    {entry.rank ?? index + 1}
                   </td>
                   <td className="py-3 pr-3 font-semibold text-light-on-surface dark:text-on-surface">
                     {entry.name}

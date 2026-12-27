@@ -636,9 +636,6 @@ export default function HomePage() {
                     <span className="font-semibold text-light-primary">
                       Commentary
                     </span>
-                    <span className="font-mono text-light-on-surface-muted">
-                      Seq #{item.seq}
-                    </span>
                   </div>
                   <p className="text-xs leading-snug text-light-on-surface">
                     {item.text}
