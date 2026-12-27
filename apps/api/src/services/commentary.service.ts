@@ -200,6 +200,7 @@ async function buildBallCommentaryPrompt(
 
 export class CommentaryService {
   private readonly aiProvider: AiProvider;
+  private readonly hasExplicitAiProvider: boolean;
   private readonly publisher?: BallEventPublisher;
   private readonly voiceCommentaryService?: VoiceCommentaryService;
   private readonly aiControlService: AiControlService;
@@ -219,6 +220,7 @@ export class CommentaryService {
       redisUrl?: string;
     } = {},
   ) {
+    this.hasExplicitAiProvider = Boolean(options.aiProvider);
     this.aiProvider = options.aiProvider ?? createDefaultAiProvider();
     this.publisher = options.publisher;
     this.voiceCommentaryService = options.voiceCommentaryService;
@@ -327,24 +329,29 @@ export class CommentaryService {
       let text: string;
       let source: CommentarySource;
 
-      try {
-        const prompt = await buildBallCommentaryPrompt(matchId, ball, eventType);
-        const generated = await this.aiProvider.generateText({
-          systemPrompt: COMMENTARY_SYSTEM_PROMPT,
-          prompt,
-          temperature: 0.5,
-          responseMimeType: 'text/plain',
-          timeoutMs: 8000,
-          feature: 'COMMENTARY',
-          provider: settings.commentaryProvider,
-          model: settings.commentaryModel,
-          matchId,
-        });
-        text = generated.replace(/\s+/g, ' ').slice(0, 280);
-        source = settings.commentaryProvider;
-      } catch {
+      if (!this.hasExplicitAiProvider) {
         text = buildDeterministicCommentary(ball, eventType);
         source = 'FALLBACK';
+      } else {
+        try {
+          const prompt = await buildBallCommentaryPrompt(matchId, ball, eventType);
+          const generated = await this.aiProvider.generateText({
+            systemPrompt: COMMENTARY_SYSTEM_PROMPT,
+            prompt,
+            temperature: 0.5,
+            responseMimeType: 'text/plain',
+            timeoutMs: 8000,
+            feature: 'COMMENTARY',
+            provider: settings.commentaryProvider,
+            model: settings.commentaryModel,
+            matchId,
+          });
+          text = generated.replace(/\s+/g, ' ').slice(0, 280);
+          source = settings.commentaryProvider;
+        } catch {
+          text = buildDeterministicCommentary(ball, eventType);
+          source = 'FALLBACK';
+        }
       }
 
       try {

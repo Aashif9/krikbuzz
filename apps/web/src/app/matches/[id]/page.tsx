@@ -199,18 +199,6 @@ function MatchCentreContent({ matchId }: { matchId: string }) {
               </div>
 
               <aside className="space-y-5 lg:col-span-4">
-                <div className="rounded-md border border-light-outline border-l-4 border-l-light-secondary bg-light-surface-card p-4 shadow-sm">
-                  <div className="mb-1.5 flex items-center gap-1.5 text-label-md text-light-secondary">
-                    <StitchIcon name="auto_awesome" className="h-4 w-4" />
-                    <span>Match Commentary</span>
-                  </div>
-                  <p className="text-body-sm leading-relaxed text-light-on-surface">
-                    {latestCommentary
-                      ? latestCommentary.text
-                      : 'Live commentary for the latest delivery will appear here.'}
-                  </p>
-                </div>
-
                 <PredictionsPanel match={match} balls={balls} showHistory={false} />
 
                 <div className="rounded-md border border-light-outline bg-light-surface-card p-4 shadow-sm">
@@ -277,19 +265,7 @@ function MatchCentreContent({ matchId }: { matchId: string }) {
         )}
 
         {activeTab === 'predictions' && (
-          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-            <div className="lg:col-span-7">
-              <PredictionsPanel match={match} balls={balls} />
-            </div>
-            <div className="lg:col-span-5">
-              <LeaderboardPanel
-                entries={leaderboard}
-                loading={leaderboardLoading}
-                error={leaderboardError}
-                onRefresh={refreshLeaderboard}
-              />
-            </div>
-          </div>
+          <PredictionsPanel match={match} balls={balls} />
         )}
 
         {activeTab === 'leaderboard' && (

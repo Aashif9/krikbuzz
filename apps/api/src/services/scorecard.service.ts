@@ -391,15 +391,35 @@ export async function getMatchScorecard(
     playerNamesById.set(mp.playerId, mp.player.fullName);
   }
 
-  const inningsScorecards = match.innings.map((inn) =>
-    buildInningsScorecard(
+  // Isolate balls to the latest match cycle so multi-cycle simulated matches
+  // reset batting, bowling, extras, and fall of wickets cleanly.
+  let cycleStartIndex = 0;
+  for (let i = 1; i < match.balls.length; i += 1) {
+    const prev = match.balls[i - 1]!;
+    const curr = match.balls[i]!;
+    if (
+      curr.innings < prev.innings ||
+      (curr.innings === prev.innings && curr.over < prev.over)
+    ) {
+      cycleStartIndex = i;
+    }
+  }
+  const currentCycleBalls = match.balls.slice(cycleStartIndex);
+
+  const inningsScorecards = match.innings.map((inn) => {
+    const inningsBalls =
+      inn.legalBalls === 0 && inn.runs === 0 && inn.wickets === 0
+        ? []
+        : currentCycleBalls.filter((b) => b.innings === inn.inningsNumber);
+
+    return buildInningsScorecard(
       match,
       inn,
-      match.balls.filter((b) => b.innings === inn.inningsNumber),
+      inningsBalls,
       match.matchPlayers,
       playerNamesById,
-    ),
-  );
+    );
+  });
 
   return {
     match: toMatchDto(match, match.innings),

@@ -115,9 +115,6 @@ export function BallFeed({
         <h3 className="font-display text-headline-sm text-light-on-surface">
           {title}
         </h3>
-        <span className="text-body-sm text-light-on-surface-muted font-mono tabular-nums">
-          {ordered.length} deliveries
-        </span>
       </div>
 
       {ordered.length === 0 ? (
