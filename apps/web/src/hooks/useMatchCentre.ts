@@ -24,6 +24,7 @@ import {
   fetchMatchScorecard,
   fetchMatches,
 } from '@/services/matches';
+import { mergeMatchCommentary } from '@/lib/commentaryMerge';
 import { useMatchWebSocket, type WebSocketStatus } from './useMatchWebSocket';
 
 export interface UseMatchCentreResult {
@@ -86,6 +87,17 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
       setScorecard(res);
     } catch {
       // Preserve existing scorecard if background refresh fails.
+    }
+  }, [matchId]);
+
+  const refreshCommentary = useCallback(async () => {
+    try {
+      const res = await fetchMatchCommentary(matchId);
+      setCommentariesBySeq((prev) =>
+        mergeMatchCommentary(prev, res.commentaries, matchId),
+      );
+    } catch {
+      // Preserve existing commentary if reconnect fetch fails.
     }
   }, [matchId]);
 
@@ -227,7 +239,8 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
 
   const handleWsReconnect = useCallback(() => {
     void refreshLeaderboard();
-  }, [refreshLeaderboard]);
+    void refreshCommentary();
+  }, [refreshCommentary, refreshLeaderboard]);
 
   const appendChatMessage = useCallback((message: ChatMessageDto) => {
     setChatMessages((prev) => {

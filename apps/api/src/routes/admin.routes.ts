@@ -57,6 +57,7 @@ import {
   sharedAiControlService,
   type AiControlService,
 } from '../services/aiControl.service';
+import { sharedAiWorkloadManager } from '../services/aiWorkloadManager.service';
 import type { MatchSimulator } from '../services/matchSimulator.service';
 import {
   getOutboxDiagnostics,
@@ -657,6 +658,13 @@ export function createAdminRouter(
           input,
           req.user?.userId,
         );
+        if (!settings.masterEnabled) {
+          sharedAiWorkloadManager.cancelQueuedTasks('COMMENTARY');
+          sharedAiWorkloadManager.cancelQueuedTasks('SUMMARY');
+          voiceCommentaryService?.cancelQueued();
+        } else if (!settings.voiceEnabled) {
+          voiceCommentaryService?.cancelQueued();
+        }
         res.status(200).json({ settings });
       } catch (error) {
         next(error);

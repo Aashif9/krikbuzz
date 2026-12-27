@@ -88,6 +88,14 @@ function parseTtsAudioFormat(raw: string | undefined): VoiceCommentaryAudioForma
   return 'MP3';
 }
 
+function parseTtsProvider(raw: string | undefined): 'GOOGLE_TTS' | 'OPENAI_COMPATIBLE' | 'CUSTOM_HTTP' {
+  const normalized = raw?.trim().toUpperCase();
+  if (normalized === 'OPENAI_COMPATIBLE' || normalized === 'CUSTOM_HTTP') {
+    return normalized;
+  }
+  return 'GOOGLE_TTS';
+}
+
 export const env = {
   port: parsePort(process.env.PORT),
   corsOrigin: corsOrigins.join(','),
@@ -116,9 +124,32 @@ export const env = {
   bedrockModel:
     process.env.AWS_BEDROCK_MODEL?.trim() ||
     'anthropic.claude-3-5-haiku-20241022-v1:0',
-  googleTtsApiKey: process.env.GOOGLE_TTS_API_KEY?.trim() || undefined,
+  ttsEnabled: process.env.TTS_ENABLED === 'true',
+  ttsProvider: parseTtsProvider(process.env.TTS_PROVIDER),
+  ttsModel: process.env.TTS_MODEL?.trim() || 'neural2',
+  ttsApiKey:
+    process.env.TTS_API_KEY?.trim() ||
+    process.env.GOOGLE_TTS_API_KEY?.trim() ||
+    undefined,
+  ttsApiUrl: process.env.TTS_API_URL?.trim() || undefined,
+  ttsTimeoutMs: parsePositiveInt(
+    process.env.TTS_TIMEOUT_MS,
+    8000,
+    'TTS_TIMEOUT_MS',
+  ),
+  ttsVoice:
+    process.env.TTS_VOICE?.trim() ||
+    process.env.GOOGLE_TTS_VOICE?.trim() ||
+    'en-IN-Neural2-B',
+  googleTtsApiKey:
+    process.env.GOOGLE_TTS_API_KEY?.trim() ||
+    process.env.TTS_API_KEY?.trim() ||
+    undefined,
   googleTtsAccessToken: process.env.GOOGLE_TTS_ACCESS_TOKEN?.trim() || undefined,
-  googleTtsVoice: process.env.GOOGLE_TTS_VOICE?.trim() || 'en-IN-Neural2-B',
+  googleTtsVoice:
+    process.env.GOOGLE_TTS_VOICE?.trim() ||
+    process.env.TTS_VOICE?.trim() ||
+    'en-IN-Neural2-B',
   googleTtsLanguage: process.env.GOOGLE_TTS_LANGUAGE?.trim() || 'en-IN',
   googleTtsAudioFormat: parseTtsAudioFormat(process.env.GOOGLE_TTS_AUDIO_FORMAT),
   audioStorageProvider: parseAudioStorageProvider(

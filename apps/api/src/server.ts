@@ -2,6 +2,7 @@ import http from 'node:http';
 import { createApp } from './app';
 import { env } from './config/env';
 import { prisma } from './config/prisma';
+import { sharedAiControlService } from './services/aiControl.service';
 import { sharedAiWorkloadManager } from './services/aiWorkloadManager.service';
 import { CommentaryService } from './services/commentary.service';
 import { createBallEventPublisher } from './services/eventPublisher.service';
@@ -144,7 +145,10 @@ function triggerShutdown(signal: string): void {
     outboxWorker,
     commentaryService,
     voiceCommentaryService,
-    closeWorkloadManager: () => sharedAiWorkloadManager.close(),
+    closeWorkloadManager: async () => {
+      await sharedAiControlService.viewerRegistry.close();
+      await sharedAiWorkloadManager.close();
+    },
     closeRateLimiter: () => rateLimiter.close(),
     closePublisher: () => publisher.close(),
     disconnectDb: () => prisma.$disconnect(),

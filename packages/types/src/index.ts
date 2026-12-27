@@ -582,6 +582,8 @@ export interface VoiceCommentaryDto {
   audioUrl: string;
   audioFormat: VoiceCommentaryAudioFormat;
   createdAt: string;
+  isFallback?: boolean;
+  providerState?: 'AVAILABLE' | 'UNAVAILABLE' | 'UNCONFIGURED';
 }
 
 export interface WsVoiceCommentaryEvent {
@@ -594,6 +596,8 @@ export interface WsVoiceCommentaryEvent {
   audioUrl: string;
   createdAt: string;
   voiceCommentary: VoiceCommentaryDto;
+  isFallback?: boolean;
+  providerState?: 'AVAILABLE' | 'UNAVAILABLE' | 'UNCONFIGURED';
 }
 
 export interface MatchVoiceCommentaryResponse {
@@ -619,7 +623,7 @@ export interface SimulatorStatusResponse {
 
 export type AiProviderId = 'GEMINI' | 'GROQ' | 'OPENROUTER' | 'BEDROCK';
 
-export type TtsProviderId = 'GOOGLE_TTS';
+export type TtsProviderId = 'GOOGLE_TTS' | 'OPENAI_COMPATIBLE' | 'CUSTOM_HTTP';
 
 export type AiFeatureStatus =
   | 'ENABLED'
@@ -641,8 +645,10 @@ export interface AiSettingsDto {
   allowUnmoderatedChat: boolean;
   moderationProvider: AiProviderId;
   moderationModel: string;
+  summaryEnabled: boolean;
   voiceEnabled: boolean;
   ttsProvider: TtsProviderId;
+  ttsModel: string;
   ttsVoice: string;
   ttsLanguage: string;
   updatedAt: string;
@@ -691,6 +697,7 @@ export interface AiFeatureOperationalStatus {
 export interface VoiceOperationalStatus extends AiFeatureOperationalStatus {
   audioCount: number;
   storageStatus: 'OK' | 'UNAVAILABLE';
+  providerState?: 'AVAILABLE' | 'UNAVAILABLE' | 'UNCONFIGURED';
 }
 
 export interface AiControlStatusResponse {
@@ -709,6 +716,7 @@ export interface AiControlStatusResponse {
     commentary: AiFeatureOperationalStatus;
     askMatch: AiFeatureOperationalStatus;
     chatModeration: AiFeatureOperationalStatus;
+    summary: AiFeatureOperationalStatus;
     voice: VoiceOperationalStatus;
   };
 }

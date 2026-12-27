@@ -177,6 +177,10 @@ export class MatchWebSocketHub {
 
     ws.on('pong', () => {
       client.isAlive = true;
+      this.aiControlService.viewerRegistry.refreshViewer(
+        client.matchId,
+        client.connectionId,
+      );
     });
 
     ws.on('message', (data) => {

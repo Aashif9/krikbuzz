@@ -18,6 +18,8 @@ type PlaybackStatus =
   | 'Error';
 
 const MAX_QUEUE_SIZE = 5;
+const STORAGE_MUTED_KEY = 'krikbuzz_voice_muted';
+const STORAGE_VOLUME_KEY = 'krikbuzz_voice_volume';
 
 function resolveAudioSrc(audioUrl: string): string {
   if (audioUrl.startsWith('http://') || audioUrl.startsWith('https://')) {
@@ -37,6 +39,8 @@ export function VoiceCommentaryPlayer({
   const [volume, setVolume] = useState(0.85);
   const [status, setStatus] = useState<PlaybackStatus>('Off');
   const [currentText, setCurrentText] = useState<string | null>(null);
+  const [currentIsFallback, setCurrentIsFallback] = useState(false);
+  const [ttsUnavailable, setTtsUnavailable] = useState(false);
   const [queueCount, setQueueCount] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -45,6 +49,41 @@ export function VoiceCommentaryPlayer({
   const seenKeysRef = useRef<Set<string>>(new Set());
   const isPlayingRef = useRef(false);
   const enabledAtMsRef = useRef<number>(0);
+
+  // Restore persisted user mute/volume preferences safely on client mount.
+  useEffect(() => {
+    try {
+      const savedMuted = window.localStorage.getItem(STORAGE_MUTED_KEY);
+      if (savedMuted === 'true' || savedMuted === 'false') {
+        setMuted(savedMuted === 'true');
+      }
+      const savedVol = window.localStorage.getItem(STORAGE_VOLUME_KEY);
+      if (savedVol !== null) {
+        const parsed = Number.parseFloat(savedVol);
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 1) {
+          setVolume(parsed);
+        }
+      }
+    } catch {
+      // Ignore storage access restrictions.
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_MUTED_KEY, String(muted));
+    } catch {
+      // Ignore storage access restrictions.
+    }
+  }, [muted]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_VOLUME_KEY, String(volume));
+    } catch {
+      // Ignore storage access restrictions.
+    }
+  }, [volume]);
 
   const stopAndClear = useCallback((nextStatus: PlaybackStatus) => {
     const audio = audioRef.current;
@@ -57,6 +96,7 @@ export function VoiceCommentaryPlayer({
     isPlayingRef.current = false;
     setQueueCount(0);
     setCurrentText(null);
+    setCurrentIsFallback(false);
     setStatus(nextStatus);
   }, []);
 
@@ -66,8 +106,22 @@ export function VoiceCommentaryPlayer({
     setErrorMsg(null);
     setPaused(false);
     setEnabled(false);
+    setTtsUnavailable(false);
     stopAndClear('Off');
   }, [matchId, stopAndClear]);
+
+  // Avoid replaying queued stale clips accumulated while the tab was hidden.
+  useEffect(() => {
+    function handleVisibilityChange() {
+      if (!document.hidden && enabled) {
+        enabledAtMsRef.current = Date.now();
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [enabled]);
 
   // Cleanup audio element on unmount.
   useEffect(() => {
@@ -103,8 +157,10 @@ export function VoiceCommentaryPlayer({
     audio.volume = volume;
     audio.src = resolveAudioSrc(next.audioUrl);
 
+    const isFallbackClip = Boolean(next.isFallback || next.voiceCommentary?.isFallback);
     isPlayingRef.current = true;
     setCurrentText(next.text);
+    setCurrentIsFallback(isFallbackClip);
     setStatus('Loading');
     setErrorMsg(null);
 
@@ -115,6 +171,7 @@ export function VoiceCommentaryPlayer({
     audio.onended = () => {
       isPlayingRef.current = false;
       setCurrentText(null);
+      setCurrentIsFallback(false);
       playNext();
     };
 
@@ -123,6 +180,7 @@ export function VoiceCommentaryPlayer({
       setErrorMsg('Unable to load voice commentary clip.');
       setStatus('Error');
       setCurrentText(null);
+      setCurrentIsFallback(false);
       playNext();
     };
 
@@ -149,13 +207,23 @@ export function VoiceCommentaryPlayer({
       return;
     }
 
+    const providerState =
+      latestEvent.providerState ?? latestEvent.voiceCommentary?.providerState;
+    setTtsUnavailable(
+      providerState === 'UNAVAILABLE' || providerState === 'UNCONFIGURED',
+    );
+
+    if (typeof document !== 'undefined' && document.hidden) {
+      return;
+    }
+
     const eventTimeMs = Date.parse(latestEvent.createdAt);
     if (Number.isFinite(eventTimeMs) && eventTimeMs < enabledAtMsRef.current - 5000) {
       // Ignore historical/replayed clips from before voice was enabled.
       return;
     }
 
-    const key = `${latestEvent.matchId}:${latestEvent.innings}:${latestEvent.seq}`;
+    const key = `${latestEvent.matchId}:${latestEvent.innings}:${latestEvent.seq}:${latestEvent.isFallback ? 'fb' : 'ai'}`;
     if (seenKeysRef.current.has(key)) {
       return;
     }
@@ -186,6 +254,7 @@ export function VoiceCommentaryPlayer({
       setEnabled(false);
       setPaused(false);
       setErrorMsg(null);
+      setTtsUnavailable(false);
       stopAndClear('Off');
       return;
     }
@@ -230,7 +299,7 @@ export function VoiceCommentaryPlayer({
       className="rounded-md border border-light-outline bg-light-surface-card px-4 py-3 shadow-sm dark:border-outline dark:bg-surface-card"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={handleToggleEnable}
@@ -265,6 +334,24 @@ export function VoiceCommentaryPlayer({
               </span>
             )}
           </div>
+
+          {enabled && status === 'Speaking' && (
+            <span
+              className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                currentIsFallback
+                  ? 'border-amber-500/30 bg-amber-500/15 text-amber-800'
+                  : 'border-light-primary/30 bg-light-primary-container text-light-on-primary-container'
+              }`}
+            >
+              {currentIsFallback ? 'Prerecorded Fallback' : 'AI Generated Audio'}
+            </span>
+          )}
+
+          {enabled && ttsUnavailable && status !== 'Speaking' && (
+            <span className="rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+              TTS Unavailable — Fallback Ready
+            </span>
+          )}
         </div>
 
         {enabled && (
@@ -312,7 +399,7 @@ export function VoiceCommentaryPlayer({
       {enabled && currentText && (
         <p className="mt-2 border-t border-light-outline pt-2 text-xs text-light-on-surface dark:border-outline dark:text-on-surface">
           <span className="font-semibold text-light-primary dark:text-primary">
-            Speaking:{' '}
+            {currentIsFallback ? 'Fallback Ambience: ' : 'Speaking: '}
           </span>
           {currentText}
         </p>

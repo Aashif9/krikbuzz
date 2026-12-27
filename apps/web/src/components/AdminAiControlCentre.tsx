@@ -723,7 +723,7 @@ export function AdminAiControlCentre() {
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <label className="block text-xs font-semibold text-light-on-surface-muted">
               TTS Provider
               <select
@@ -738,11 +738,30 @@ export function AdminAiControlCentre() {
                 className="mt-1 w-full rounded border border-light-outline bg-light-surface px-2.5 py-1.5 text-xs text-light-on-surface"
               >
                 {ttsProviders.map((p) => (
-                  <option key={p.id} value={p.id} disabled={!p.configured}>
-                    {p.name} {!p.configured ? '(NOT CONFIGURED)' : ''}
+                  <option key={p.id} value={p.id}>
+                    {p.name} {!p.configured ? '(Fallback)' : ''}
                   </option>
                 ))}
               </select>
+            </label>
+
+            <label className="block text-xs font-semibold text-light-on-surface-muted">
+              TTS Model
+              <input
+                type="text"
+                defaultValue={settings.ttsModel}
+                disabled={saving}
+                onBlur={(e) => {
+                  const nextModel = e.target.value.trim();
+                  if (nextModel && nextModel !== settings.ttsModel) {
+                    void applyUpdate(
+                      { ttsModel: nextModel },
+                      `TTS model updated to ${nextModel}.`,
+                    );
+                  }
+                }}
+                className="mt-1 w-full rounded border border-light-outline bg-light-surface px-2.5 py-1.5 font-mono text-xs text-light-on-surface"
+              />
             </label>
 
             <label className="block text-xs font-semibold text-light-on-surface-muted">
@@ -781,6 +800,29 @@ export function AdminAiControlCentre() {
                 className="mt-1 w-full rounded border border-light-outline bg-light-surface-elevated px-2.5 py-1.5 font-mono text-xs text-light-on-surface-muted"
               />
             </label>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-light-outline pt-3">
+            <span className="text-xs font-semibold text-light-on-surface">
+              Match Summaries
+            </span>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() =>
+                void applyUpdate(
+                  { summaryEnabled: !settings.summaryEnabled },
+                  `Match Summaries ${!settings.summaryEnabled ? 'enabled' : 'disabled'}.`,
+                )
+              }
+              className={`rounded px-3 py-1.5 text-xs font-bold transition ${
+                settings.summaryEnabled
+                  ? 'bg-light-primary text-light-on-primary'
+                  : 'border border-light-outline bg-light-surface text-light-on-surface-muted'
+              }`}
+            >
+              {settings.summaryEnabled ? 'ENABLED' : 'DISABLED'}
+            </button>
           </div>
 
           <div className="grid grid-cols-3 gap-2 rounded bg-light-surface p-3 text-xs">

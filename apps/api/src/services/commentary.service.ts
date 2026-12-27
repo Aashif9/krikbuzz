@@ -233,7 +233,7 @@ export class CommentaryService {
   async onFirstViewerJoined(matchId: string): Promise<void> {
     if (
       this.requireActiveViewers &&
-      !this.aiControlService.viewerRegistry.hasActiveViewers(matchId)
+      !(await this.aiControlService.viewerRegistry.hasActiveViewersShared(matchId))
     ) {
       return;
     }
@@ -267,7 +267,7 @@ export class CommentaryService {
     for (const ball of missingBalls) {
       if (
         this.requireActiveViewers &&
-        !this.aiControlService.viewerRegistry.hasActiveViewers(matchId)
+        !(await this.aiControlService.viewerRegistry.hasActiveViewersShared(matchId))
       ) {
         break;
       }
@@ -277,6 +277,7 @@ export class CommentaryService {
 
   onLastViewerLeft(matchId: string): void {
     this.workloadManager.cancelQueuedTasks('COMMENTARY', matchId);
+    this.voiceCommentaryService?.cancelQueued(matchId);
   }
 
   async generateAndPublishForBall(
@@ -286,7 +287,7 @@ export class CommentaryService {
   ): Promise<BallCommentaryDto | null> {
     if (
       this.requireActiveViewers &&
-      !this.aiControlService.viewerRegistry.hasActiveViewers(matchId)
+      !(await this.aiControlService.viewerRegistry.hasActiveViewersShared(matchId))
     ) {
       return null;
     }
@@ -380,7 +381,9 @@ export class CommentaryService {
           settings.commentaryEnabled &&
           settings.voiceEnabled &&
           (!this.requireActiveViewers ||
-            this.aiControlService.viewerRegistry.hasActiveViewers(matchId))
+            (await this.aiControlService.viewerRegistry.hasActiveViewersShared(
+              matchId,
+            )))
         ) {
           void this.voiceCommentaryService
             .handleCommentaryGenerated({
@@ -389,6 +392,8 @@ export class CommentaryService {
               seq: ball.seq,
               text: dto.text,
               eventType,
+              providerId: settings.ttsProvider,
+              model: settings.ttsModel,
               voiceName: settings.ttsVoice,
               languageCode: settings.ttsLanguage,
             })

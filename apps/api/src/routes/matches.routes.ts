@@ -164,6 +164,27 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
   );
 
   router.get(
+    '/:id/voice-commentary/fallback/audio',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const matchId = req.params.id?.trim();
+        if (!matchId) {
+          throw new AppError(400, 'Match id is required');
+        }
+        const audio = await voiceService.getFallbackAudio();
+        if (!audio) {
+          throw new AppError(404, 'Fallback voice commentary audio not found');
+        }
+        res.setHeader('Content-Type', audio.mimeType);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.status(200).send(audio.data);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
     '/:id/voice-commentary/:innings/:seq/audio',
     async (req: Request, res: Response, next: NextFunction) => {
       try {
