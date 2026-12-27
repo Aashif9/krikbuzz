@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   BallCommentaryDto,
   BallDto,
@@ -58,6 +58,7 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
   const [chatMessages, setChatMessages] = useState<ChatMessageDto[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntryDto[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(false);
+  const inFlightScorecardRef = useRef<boolean>(false);
   const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
   const [scorecard, setScorecard] = useState<MatchScorecardResponse | null>(
     null,
@@ -82,11 +83,17 @@ export function useMatchCentre(matchId: string): UseMatchCentreResult {
   }, [matchId]);
 
   const refreshScorecard = useCallback(async () => {
+    if (inFlightScorecardRef.current) {
+      return;
+    }
+    inFlightScorecardRef.current = true;
     try {
       const res = await fetchMatchScorecard(matchId);
       setScorecard(res);
     } catch {
       // Preserve existing scorecard if background refresh fails.
+    } finally {
+      inFlightScorecardRef.current = false;
     }
   }, [matchId]);
 

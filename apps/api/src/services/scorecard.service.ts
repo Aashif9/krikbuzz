@@ -378,13 +378,15 @@ export async function getMatchScorecard(
         include: { player: true },
         orderBy: [{ battingOrder: 'asc' }, { createdAt: 'asc' }],
       },
-      balls: { orderBy: { seq: 'asc' } },
+      balls: { orderBy: { seq: 'desc' }, take: 300 },
     },
   });
 
   if (!match) {
     throw new AppError(404, 'Match not found');
   }
+
+  const orderedBalls = [...match.balls].reverse();
 
   const playerNamesById = new Map<string, string>();
   for (const mp of match.matchPlayers) {
@@ -394,9 +396,9 @@ export async function getMatchScorecard(
   // Isolate balls to the latest match cycle so multi-cycle simulated matches
   // reset batting, bowling, extras, and fall of wickets cleanly.
   let cycleStartIndex = 0;
-  for (let i = 1; i < match.balls.length; i += 1) {
-    const prev = match.balls[i - 1]!;
-    const curr = match.balls[i]!;
+  for (let i = 1; i < orderedBalls.length; i += 1) {
+    const prev = orderedBalls[i - 1]!;
+    const curr = orderedBalls[i]!;
     if (
       curr.innings < prev.innings ||
       (curr.innings === prev.innings && curr.over < prev.over)
@@ -404,7 +406,7 @@ export async function getMatchScorecard(
       cycleStartIndex = i;
     }
   }
-  const currentCycleBalls = match.balls.slice(cycleStartIndex);
+  const currentCycleBalls = orderedBalls.slice(cycleStartIndex);
 
   const inningsScorecards = match.innings.map((inn) => {
     const inningsBalls =
