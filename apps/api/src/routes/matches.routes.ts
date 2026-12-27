@@ -95,7 +95,15 @@ export function createMatchesRouter(options: MatchesRouterOptions = {}): Router 
 
   router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
     try {
-      const matches = await listMatches();
+      let matches = await listMatches();
+      if (!matches.some((m) => m.id === DEMO_MATCH_ID)) {
+        await ensureDemoMatch({ resetIfCompleted: true });
+        matches = await listMatches();
+      }
+      const demoSimulator = simulators.get(DEMO_MATCH_ID);
+      if (demoSimulator && !demoSimulator.isRunning()) {
+        void demoSimulator.start().catch(() => undefined);
+      }
       res.status(200).json({ matches });
     } catch (error) {
       next(error);

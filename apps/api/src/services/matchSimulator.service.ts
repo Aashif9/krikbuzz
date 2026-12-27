@@ -506,7 +506,7 @@ export class MatchSimulator {
 
     if (result === null) {
       if (this.matchId === DEMO_MATCH_ID && this.autoResetDemoOnComplete) {
-        await resetDemoMatch();
+        await ensureDemoMatch({ resetIfCompleted: true });
         return null;
       }
       this.running = false;
